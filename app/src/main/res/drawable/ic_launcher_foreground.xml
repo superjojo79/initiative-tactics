@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Hexagone central -->
+    <path
+        android:fillColor="#132043"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="2.5"
+        android:pathData="M54,30 L74,41.5 L74,64.5 L54,76 L34,64.5 L34,41.5 Z" />
+    <!-- Trait d'initiative -->
+    <path
+        android:fillColor="#FFC857"
+        android:pathData="M54,38 L66,54 L58,54 L58,68 L50,68 L50,54 L42,54 Z" />
+    <!-- Éclats orbitaux -->
+    <path
+        android:fillColor="#4FC3F7"
+        android:pathData="M30,34 m-2.6,0 a2.6,2.6 0,1 1,5.2 0 a2.6,2.6 0,1 1,-5.2 0" />
+    <path
+        android:fillColor="#B388FF"
+        android:pathData="M78,40 m-2.2,0 a2.2,2.2 0,1 1,4.4 0 a2.2,2.2 0,1 1,-4.4 0" />
+</vector>
