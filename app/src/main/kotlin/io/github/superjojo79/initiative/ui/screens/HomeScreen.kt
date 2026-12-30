@@ -1,0 +1,190 @@
+package io.github.superjojo79.initiative.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.superjojo79.initiative.engine.campaign.CampaignState
+import io.github.superjojo79.initiative.ui.AppViewModel
+import io.github.superjojo79.initiative.ui.components.InfoPill
+import io.github.superjojo79.initiative.ui.components.PrimaryButton
+import io.github.superjojo79.initiative.ui.components.SecondaryButton
+import io.github.superjojo79.initiative.ui.components.WrapRow
+import io.github.superjojo79.initiative.ui.theme.Palette
+import io.github.superjojo79.initiative.ui.theme.factionPrimary
+import io.github.superjojo79.initiative.ui.theme.factionSecondary
+import io.github.superjojo79.initiative.engine.model.Faction
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Écran d'accueil : titre, emblème dessiné et accès aux modes de jeu. */
+@Composable
+fun HomeScreen(vm: AppViewModel) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Palette.SpaceBlack)
+            .verticalScroll(rememberScrollState())
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(8.dp))
+        FactionEmblem()
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "INITIATIVE",
+            style = MaterialTheme.typography.displaySmall,
+            color = Palette.Gold,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 5.sp,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "Front Stellaire",
+            style = MaterialTheme.typography.headlineSmall,
+            color = Palette.Accent,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Stratégie tactique au tour par tour sur carte hexagonale. " +
+                "Commandez la Concorde, contenez le Xylar, sondez le Registre.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(28.dp))
+
+        if (vm.hasSave) {
+            PrimaryButton(
+                text = "Continuer la campagne",
+                onClick = vm::openCampaign,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            val nextTitle = vm.nextMissionTitle()
+            Text(
+                text = if (nextTitle != null) {
+                    "Mission suivante : $nextTitle"
+                } else {
+                    "Campagne terminée — toutes les missions sont accomplies."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            ResourcesRow(vm.campaign)
+        } else {
+            PrimaryButton(
+                text = "Campagne",
+                onClick = vm::openCampaign,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Nouvelle campagne — 10 missions, escouade évolutive, talents et équipement.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        Spacer(Modifier.height(22.dp))
+        SecondaryButton(
+            text = "Escarmouche",
+            onClick = vm::openSkirmish,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton(
+            text = "Codex",
+            onClick = vm::openCodex,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(28.dp))
+        Text(
+            text = "Jeu hors ligne · 3 factions · 15 aptitudes · 6 réactions",
+            style = MaterialTheme.typography.labelSmall,
+            color = Palette.TextMuted,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** Bandeau compact des ressources de la campagne. */
+@Composable
+private fun ResourcesRow(campaign: CampaignState) {
+    WrapRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 6.dp,
+    ) {
+        InfoPill(text = "Crédits ${campaign.credits}", color = Palette.Gold)
+        InfoPill(text = "Alliages ${campaign.alloys}", color = Palette.Cyan)
+        InfoPill(text = "Noyaux ${campaign.cores}", color = Palette.Purple)
+    }
+}
+
+/** Emblème décoratif : trois hexagones aux couleurs des factions. */
+@Composable
+private fun FactionEmblem() {
+    val factions = listOf(Faction.CONCORDE, Faction.XYLAR, Faction.REGISTRE)
+    Canvas(
+        modifier = Modifier
+            .size(width = 176.dp, height = 68.dp)
+            .semantics { contentDescription = "Emblème des trois factions : Concorde, Xylar et Registre" },
+    ) {
+        val radius = size.height * 0.40f
+        val centers = listOf(
+            Offset(size.width * 0.5f, size.height * 0.5f),
+            Offset(size.width * 0.5f - radius * 1.85f, size.height * 0.5f + radius * 0.18f),
+            Offset(size.width * 0.5f + radius * 1.85f, size.height * 0.5f + radius * 0.18f),
+        )
+        val radii = listOf(radius, radius * 0.78f, radius * 0.78f)
+        factions.forEachIndexed { index, faction ->
+            val center = centers[index]
+            val r = radii[index]
+            val fill = factionPrimary(faction)
+            val edge = factionSecondary(faction)
+            val path = Path()
+            for (i in 0 until 6) {
+                val angle = Math.toRadians(60.0 * i - 90.0).toFloat()
+                val x = center.x + r * cos(angle)
+                val y = center.y + r * sin(angle)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path, fill.copy(alpha = 0.28f))
+            drawPath(path, edge, style = Stroke(width = (r * 0.16f).coerceAtLeast(1.5f)))
+            drawCircle(fill, radius = r * 0.22f, center = center)
+            // petit halo sombre pour la lisibilité
+            drawCircle(Color(0x22000000), radius = r * 0.5f, center = center, style = Stroke(width = 1f))
+        }
+    }
+}
