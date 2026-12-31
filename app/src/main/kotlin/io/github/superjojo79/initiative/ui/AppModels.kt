@@ -21,10 +21,12 @@ enum class CampaignTab(val label: String) {
     RECRUIT("Recrutement"),
 }
 
-/** Origine d'une bataille en cours (campagne ou escarmouche). */
+/** Origine d'une bataille en cours (campagne, escarmouche ou tutoriel). */
 sealed interface BattleOrigin {
     data class CampaignMission(val mission: MissionDef) : BattleOrigin
     data class SkirmishBattle(val config: SkirmishConfig) : BattleOrigin
+    /** Bataille guidée du tutoriel : aucune incidence sur la campagne. */
+    data object Tutorial : BattleOrigin
 }
 
 /** Gain d'XP affiché sur l'écran de résultat. */
@@ -51,6 +53,7 @@ data class BattleResultSummary(
     val skirmishConfig: SkirmishConfig? = null,
     val missionId: String? = null,
     val note: String? = null,
+    val tutorialMode: Boolean = false,
 )
 
 /** Génère une graine de carte positive et lisible. */

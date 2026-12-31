@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import io.github.superjojo79.initiative.ui.AppViewModel
 import io.github.superjojo79.initiative.ui.BattleUiState
 import io.github.superjojo79.initiative.ui.LogKind
 import io.github.superjojo79.initiative.ui.PendingConfirmation
+import io.github.superjojo79.initiative.ui.TutorialCoach
 import io.github.superjojo79.initiative.ui.components.HexMapView
 import io.github.superjojo79.initiative.ui.components.InfoPill
 import io.github.superjojo79.initiative.ui.components.MapZoomControls
@@ -86,6 +88,10 @@ fun BattleScreen(vm: AppViewModel) {
             .navigationBarsPadding(),
     ) {
         BattleTopBar(vm, state)
+        val coach = vm.tutorialCoach
+        if (vm.tutorialBattle && coach != null && coach.panelVisible) {
+            TutorialCoachCard(coach = coach, onNext = vm::tutorialNext, onSkip = vm::tutorialSkip)
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -392,6 +398,13 @@ private fun BattleBottomPanel(vm: AppViewModel, state: BattleState) {
                             color = Palette.TextPrimary,
                         )
                     }
+                }
+                vm.aiStartDeferred -> {
+                    Text(
+                        text = "Lisez le conseil ci-dessus, puis touchez « Continuer » pour laisser agir l'adversaire.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Palette.Gold,
+                    )
                 }
                 pending != null -> {
                     if (pending.side == Side.PLAYER) {
@@ -1006,16 +1019,118 @@ private fun ReactionDialog(vm: AppViewModel, state: BattleState, pending: Pendin
     }
 }
 
+/** Hauteur maximale du panneau coach : tout le contenu tient à font_scale 1.0, le reste défile. */
+private val COACH_MAX_HEIGHT = 320.dp
+
+/**
+ * Panneau du coach de tutoriel : carte insérée dans le flux entre la barre supérieure et la carte
+ * hexagonale (elle ne recouvre ni la carte ni les boutons d'action du bas). À font_scale 1.0,
+ * chaque étape (badge, titre, texte, indice et bouton) tient intégralement sans défilement ; le
+ * défilement interne n'est qu'un secours pour les grandes polices (font_scale 2.0). Le défilement
+ * repart du haut à chaque changement d'étape. La fenêtre de réaction, affichée dans un [Dialog],
+ * garde le dessus sur le coach.
+ */
+@Composable
+private fun TutorialCoachCard(
+    coach: TutorialCoach,
+    onNext: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(coach.step) { scroll.scrollTo(0) }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Palette.SurfaceElevated,
+        border = BorderStroke(2.dp, Palette.Gold),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = COACH_MAX_HEIGHT)
+                .verticalScroll(scroll)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            WrapRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 0.dp,
+            ) {
+                InfoPill(
+                    text = "Tutoriel · étape ${coach.stepIndex}/${coach.totalSteps}",
+                    color = Palette.Gold,
+                )
+                Text(
+                    text = "Passer le tutoriel",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.TextMuted,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Passer le tutoriel",
+                            onClick = onSkip,
+                        )
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = coach.step.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = Palette.TextPrimary,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = coach.step.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.TextSecondary,
+            )
+            val hint = coach.step.actionHint
+            if (hint != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "→ $hint",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Palette.Accent,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            val buttonLabel = coach.step.buttonLabel
+            if (buttonLabel != null) {
+                Spacer(Modifier.height(6.dp))
+                if (coach.step.buttonIsDismiss) {
+                    SecondaryButton(text = buttonLabel, onClick = onSkip)
+                } else {
+                    PrimaryButton(text = buttonLabel, onClick = onNext)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AbandonDialog(vm: AppViewModel) {
+    val tutorial = vm.tutorialBattle
     AlertDialog(
         onDismissRequest = vm::dismissAbandonDialog,
         containerColor = Palette.SurfaceElevated,
         titleContentColor = Palette.TextPrimary,
         textContentColor = Palette.TextSecondary,
-        title = { Text("Quitter la bataille ?") },
+        title = { Text(if (tutorial) "Quitter le tutoriel ?" else "Quitter la bataille ?") },
         text = {
-            Text("La bataille en cours sera abandonnée. En campagne, la progression et la sauvegarde restent intactes : vous pourrez relancer la mission.")
+            Text(
+                if (tutorial) {
+                    "Le tutoriel en cours sera abandonné et vous retournerez à l'accueil. " +
+                        "Votre campagne et sa sauvegarde ne sont pas modifiées."
+                } else {
+                    "La bataille en cours sera abandonnée. En campagne, la progression et la sauvegarde restent intactes : vous pourrez relancer la mission."
+                },
+            )
         },
         confirmButton = {
             TextButton(onClick = vm::abandonBattle) {

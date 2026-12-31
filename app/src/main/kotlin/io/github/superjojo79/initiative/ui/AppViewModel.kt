@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.superjojo79.initiative.engine.ai.AiDifficulty
@@ -21,6 +22,7 @@ import io.github.superjojo79.initiative.engine.catalog.Catalogue
 import io.github.superjojo79.initiative.engine.catalog.EquipSlot
 import io.github.superjojo79.initiative.engine.catalog.MissionDef
 import io.github.superjojo79.initiative.engine.model.Action
+import io.github.superjojo79.initiative.engine.model.ApplyResult
 import io.github.superjojo79.initiative.engine.model.BattleOutcome
 import io.github.superjojo79.initiative.engine.model.BattleState
 import io.github.superjojo79.initiative.engine.model.Faction
@@ -84,6 +86,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var showAbandonDialog by mutableStateOf(false); private set
     val logEntries = mutableStateListOf<LogLine>()
 
+    // Tutoriel
+    /** `true` quand le tutoriel a déjà été terminé par une victoire (persisté). */
+    var tutorialDone by mutableStateOf(false); private set
+
+    /** Coach du tutoriel en cours (`null` hors tutoriel). */
+    var tutorialCoach by mutableStateOf<TutorialCoach?>(null); private set
+
+    /** `true` quand la bataille en cours est celle du tutoriel (aucune incidence sur la campagne). */
+    var tutorialBattle by mutableStateOf(false); private set
+
+    /**
+     * `true` quand le démarrage de l'IA est retenu par l'étape d'information « tour adverse » : elle
+     * reprend au « Continuer » ou au « Passer le tutoriel ».
+     */
+    var aiStartDeferred by mutableStateOf(false); private set
+    private val coachEvents = mutableListOf<GameEvent>()
+
     // Transformation de la carte (survit aux rotations)
     var mapZoom by mutableStateOf(1f); private set
     var mapPanX by mutableStateOf(0f); private set
@@ -102,6 +121,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
         selectedRosterUnitId = campaign.roster.firstOrNull()?.id
+        tutorialDone = runCatching { prefs.getBoolean(KEY_TUTORIAL_DONE, false) }.getOrDefault(false)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -119,15 +139,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         hasSave = true
     }
 
+    /** Marque le tutoriel comme réussi et persiste le drapeau (sans toucher à la campagne). */
+    private fun markTutorialDone() {
+        tutorialDone = true
+        runCatching { prefs.edit { putBoolean(KEY_TUTORIAL_DONE, true) } }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Navigation
     // ---------------------------------------------------------------------------------------------
 
     fun goHome() {
+        clearTutorialState()
         screen = AppScreen.Home
     }
 
+    /** Oublie le coach et le mode tutoriel en quittant le contexte de bataille. */
+    private fun clearTutorialState() {
+        tutorialBattle = false
+        tutorialCoach = null
+        aiStartDeferred = false
+        coachEvents.clear()
+    }
+
     fun openCampaign() {
+        clearTutorialState()
         screen = AppScreen.Campaign
         campaignTab = CampaignTab.MISSIONS
         selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
@@ -138,11 +174,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openSkirmish() {
+        clearTutorialState()
         skirmishError = null
         screen = AppScreen.Skirmish
     }
 
     fun openCodex() {
+        clearTutorialState()
         screen = AppScreen.Codex
     }
 
@@ -298,6 +336,80 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // Tutoriel interactif
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Démarre (ou redémarre) le tutoriel interactif depuis zéro : première mission du catalogue,
+     * trio de départ de la campagne, IA recrue et coach ramené à la première étape. La campagne et
+     * sa sauvegarde ne sont ni lues ni modifiées.
+     */
+    fun startTutorial() {
+        val mission = missions().firstOrNull() ?: return
+        val initial = runCatching {
+            BattleFactory.mission(catalog, TutorialScenario.roster(), mission)
+        }.getOrNull() ?: return
+        startBattle(BattleOrigin.Tutorial, initial, AiDifficulty.RECRUIT)
+    }
+
+    /**
+     * « Continuer » du coach : fait avancer les étapes d'information du tutoriel et relance l'IA si
+     * elle était retenue par l'étape « tour adverse ».
+     */
+    fun tutorialNext() {
+        tutorialCoach = tutorialCoach?.next()
+        refreshHighlights()
+        releaseDeferredAiIfNeeded()
+    }
+
+    /**
+     * « Passer le tutoriel » : masque le coach, relance l'IA si elle était retenue, et laisse la
+     * bataille jouable librement.
+     */
+    fun tutorialSkip() {
+        tutorialCoach = tutorialCoach?.skip()
+        refreshHighlights()
+        releaseDeferredAiIfNeeded()
+    }
+
+    /**
+     * Étape du coach à transmettre à [computeHighlights] pour le filtrage pédagogique des cases
+     * bleues (`null` hors tutoriel ou quand le coach est inactif : comportement standard).
+     */
+    private fun tutorialHighlightStep(): TutorialStep? {
+        if (!tutorialBattle) return null
+        val coach = tutorialCoach ?: return null
+        return if (coach.isActive) coach.step else null
+    }
+
+    /** Relance l'IA retenue par l'étape « tour adverse » dès que le coach ne la retient plus. */
+    private fun releaseDeferredAiIfNeeded() {
+        if (!aiStartDeferred) return
+        val s = session ?: return
+        val coach = tutorialCoach
+        if (coach != null && coach.shouldDeferAi(s.state)) return
+        aiStartDeferred = false
+        runAiAsync()
+    }
+
+    /** « Rejouer le tutoriel » depuis l'écran de résultat : relance le tutoriel depuis zéro. */
+    fun replayTutorial() {
+        startTutorial()
+    }
+
+    /**
+     * Met à jour le coach à partir de l'état courant et des événements moteur accumulés depuis la
+     * dernière observation. Sans effet hors tutoriel.
+     */
+    private fun updateTutorialCoach(state: BattleState) {
+        if (!tutorialBattle) return
+        val coach = tutorialCoach ?: return
+        val events = if (coachEvents.isEmpty()) emptyList() else coachEvents.toList()
+        coachEvents.clear()
+        tutorialCoach = runCatching { coach.observe(state, battleUi, events) }.getOrDefault(coach)
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Escarmouche
     // ---------------------------------------------------------------------------------------------
 
@@ -347,17 +459,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             BattleSession(catalog, initial, aiSide = Side.ENEMY, difficulty = difficulty)
         }.getOrNull()
         if (newSession == null) {
-            if (origin is BattleOrigin.CampaignMission) {
-                campaignMessage = "Impossible de démarrer la bataille."
-                screen = AppScreen.Campaign
-            } else {
-                skirmishError = "Impossible de démarrer la bataille."
-                screen = AppScreen.Skirmish
+            when (origin) {
+                is BattleOrigin.CampaignMission -> {
+                    campaignMessage = "Impossible de démarrer la bataille."
+                    screen = AppScreen.Campaign
+                }
+                is BattleOrigin.SkirmishBattle -> {
+                    skirmishError = "Impossible de démarrer la bataille."
+                    screen = AppScreen.Skirmish
+                }
+                BattleOrigin.Tutorial -> screen = AppScreen.Home
             }
             return
         }
         session = newSession
         battleOrigin = origin
+        clearTutorialState()
+        if (origin == BattleOrigin.Tutorial) {
+            tutorialBattle = true
+            tutorialCoach = TutorialCoach()
+        }
         unitNames.clear()
         logEntries.clear()
         battleNotice = null
@@ -399,17 +520,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         registerNames(st)
         reactionOptions = runCatching { s.playerReactionOptions() }.getOrDefault(emptyList())
         objectives = runCatching { Rules.objectives(st) }.getOrDefault(emptyList())
-        highlights = runCatching { computeHighlights(st, battleUi, catalog) }.getOrDefault(BattleHighlights())
+        // Le coach est mis à jour avant les surlignages pour que le filtrage pédagogique des cases
+        // bleues (étapes MOVE/ATTACK) corresponde toujours à l'étape réellement affichée.
+        updateTutorialCoach(st)
+        highlights = runCatching {
+            computeHighlights(st, battleUi, catalog, tutorialHighlightStep())
+        }.getOrDefault(BattleHighlights())
     }
 
     private fun refreshHighlights() {
         if (aiThinking) return
         val st = session?.state ?: battleState ?: return
-        highlights = runCatching { computeHighlights(st, battleUi, catalog) }.getOrDefault(BattleHighlights())
+        updateTutorialCoach(st)
+        highlights = runCatching {
+            computeHighlights(st, battleUi, catalog, tutorialHighlightStep())
+        }.getOrDefault(BattleHighlights())
     }
 
-    /** Lance l'IA en arrière-plan ; l'indicateur [aiThinking] désactive les entrées pendant le calcul. */
-    private fun runAiAsync() {
+    /**
+     * Lance l'IA en arrière-plan ; l'indicateur [aiThinking] désactive les entrées pendant le calcul.
+     *
+     * @param holdForBriefing `true` pour interrompre la boucle avant le tour d'activation adverse
+     *   lorsque le tutoriel doit d'abord laisser le joueur lire l'étape « tour adverse ».
+     */
+    private fun runAiAsync(holdForBriefing: Boolean = true) {
         val s = session ?: return
         if (s.state.outcome != null) {
             finishBattle()
@@ -420,23 +554,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (aiThinking) return
+        val coach = tutorialCoach
+        if (tutorialBattle && coach != null && coach.shouldDeferAi(s.state)) {
+            aiStartDeferred = true
+            return
+        }
+        val hold = holdForBriefing && tutorialBattle && coach?.holdsEnemyBriefing() == true
         aiThinking = true
         val token = battleSerial
         aiJob = viewModelScope.launch {
-            val results = withContext(Dispatchers.Default) {
-                try {
-                    s.runAi()
-                } catch (e: Exception) {
-                    emptyList()
-                }
-            }
+            val outcome = withContext(Dispatchers.Default) { runAiSteps(s, hold) }
             if (token != battleSerial || session !== s) return@launch
-            for (result in results) {
+            for (result in outcome.results) {
                 result.state?.let(::registerNames)
                 appendEvents(result.events, result.state ?: s.state)
             }
             // Sécurité : si l'IA n'a pas réussi à terminer son tour, on débloque sans jamais boucler.
-            if (s.state.outcome == null && s.isAiTurn()) {
+            // Une pause volontaire pour le briefing du tutoriel n'est pas un blocage.
+            if (!outcome.pausedForBriefing && s.state.outcome == null && s.isAiTurn()) {
                 tryUnblockAi(s)
             }
             aiThinking = false
@@ -444,8 +579,50 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             syncFromSession()
             if (s.state.outcome != null) {
                 finishBattle()
+                return@launch
+            }
+            if (outcome.pausedForBriefing) {
+                val st = s.state
+                if (tutorialBattle && tutorialCoach?.shouldDeferAi(st) == true) {
+                    aiStartDeferred = true
+                } else if (s.isAiTurn()) {
+                    // Le briefing n'est plus attendu (coach passé entre-temps) : l'IA reprend.
+                    aiStartDeferred = false
+                    runAiAsync(holdForBriefing = false)
+                }
             }
         }
+    }
+
+    /** Résultat d'une boucle IA exécutée hors du thread principal. */
+    private class AiRunOutcome(val results: List<ApplyResult>, val pausedForBriefing: Boolean)
+
+    /**
+     * Enchaîne les décisions de l'IA comme `BattleSession.runAi`, mais s'arrête avant le tour
+     * d'activation adverse lorsque [pauseAtEnemyTurn] est vrai (le tutoriel présente d'abord l'étape
+     * « tour adverse »). Une décision adverse en attente (réaction de l'IA à une action du joueur)
+     * est toujours résolue avant la pause.
+     */
+    private fun runAiSteps(s: BattleSession, pauseAtEnemyTurn: Boolean): AiRunOutcome {
+        val results = mutableListOf<ApplyResult>()
+        var paused = false
+        try {
+            var guard = 0
+            while (s.isAiTurn() && guard < MAX_AI_STEPS) {
+                val st = s.state
+                if (pauseAtEnemyTurn && st.pending == null && st.activeSide == Side.ENEMY) {
+                    paused = true
+                    break
+                }
+                val step = s.stepAi() ?: break
+                results += step
+                if (!step.ok) break
+                guard++
+            }
+        } catch (e: Exception) {
+            // Les décisions déjà appliquées restent valides : on conserve leurs événements.
+        }
+        return AiRunOutcome(results, paused)
     }
 
     /** Tentatives bornées pour débloquer une tour d'IA anormalement bloqué. */
@@ -472,6 +649,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Ajoute les événements au journal avec des noms d'unités résolus. */
     private fun appendEvents(events: List<GameEvent>, state: BattleState) {
         if (events.isEmpty()) return
+        if (tutorialBattle) coachEvents += events
         val labels = LinkedHashMap<String, String>()
         state.objectives.forEach { labels[it.id] = it.label.fr }
         battleState?.objectives?.forEach { if (it.id !in labels) labels[it.id] = it.label.fr }
@@ -685,6 +863,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             finishBattle()
             return
         }
+        // Tutoriel : l'IA attend que le joueur ait lu l'étape « tour adverse » avant d'agir.
+        if (tutorialBattle && tutorialCoach?.shouldDeferAi(st) == true) {
+            aiStartDeferred = true
+            return
+        }
         runAiAsync()
     }
 
@@ -763,10 +946,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         objectives = emptyList()
         aiThinking = false
         battleNotice = null
-        if (origin is BattleOrigin.CampaignMission) {
-            openCampaign()
-        } else {
-            screen = AppScreen.Home
+        clearTutorialState()
+        when (origin) {
+            is BattleOrigin.CampaignMission -> openCampaign()
+            is BattleOrigin.SkirmishBattle, BattleOrigin.Tutorial, null -> screen = AppScreen.Home
         }
     }
 
@@ -784,6 +967,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 is BattleOrigin.CampaignMission -> origin.mission.title.fr
                 is BattleOrigin.SkirmishBattle ->
                     "Escarmouche — ${origin.config.playerFaction.shortLabel()} contre ${origin.config.enemyFaction.shortLabel()}"
+                BattleOrigin.Tutorial -> TutorialScenario.RESULT_TITLE
                 null -> "Bataille"
             },
             campaignMode = origin is BattleOrigin.CampaignMission,
@@ -791,8 +975,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             totalDamage = stats.sumOf { it.damageDealt },
             kills = stats.sumOf { it.kills },
             skirmishConfig = (origin as? BattleOrigin.SkirmishBattle)?.config,
-            missionId = (origin as? BattleOrigin.CampaignMission)?.mission?.id,
+            missionId = when (origin) {
+                is BattleOrigin.CampaignMission -> origin.mission.id
+                BattleOrigin.Tutorial -> st.missionId
+                else -> null
+            },
+            tutorialMode = origin == BattleOrigin.Tutorial,
         )
+        if (origin == BattleOrigin.Tutorial) {
+            // Tutoriel : aucune récompense, aucune sauvegarde de campagne, seul le drapeau
+            // « tutoriel réussi » est mémorisé en cas de victoire.
+            if (victory) markTutorialDone()
+        }
         if (origin is BattleOrigin.CampaignMission) {
             val result = runCatching {
                 CampaignRules.applyMissionResult(catalog, campaign, origin.mission, st)
@@ -828,13 +1022,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         screen = AppScreen.Result
     }
 
-    /** Retour depuis l'écran de résultat (campagne ou menu). */
+    /** Retour depuis l'écran de résultat : campagne, tutoriel ou menu principal. */
     fun goResultBack() {
         val summary = resultSummary
-        if (summary?.campaignMode == true) {
-            openCampaign()
-        } else {
-            screen = AppScreen.Home
+        when {
+            summary?.campaignMode == true -> openCampaign()
+            summary?.tutorialMode == true -> goHome()
+            else -> {
+                clearTutorialState()
+                screen = AppScreen.Home
+            }
         }
     }
 
@@ -858,7 +1055,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val PREFS_NAME = "initiative_campaign"
         const val KEY_CAMPAIGN = "campaign_json_v1"
+        const val KEY_TUTORIAL_DONE = "tutorial_done"
         const val MAX_LOG_LINES = 300
+        const val MAX_AI_STEPS = 2000
         const val MIN_ZOOM = 0.85f
         const val MAX_ZOOM = 4f
     }

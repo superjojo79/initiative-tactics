@@ -32,6 +32,7 @@ import io.github.superjojo79.initiative.ui.AppViewModel
 import io.github.superjojo79.initiative.ui.components.InfoPill
 import io.github.superjojo79.initiative.ui.components.PrimaryButton
 import io.github.superjojo79.initiative.ui.components.SecondaryButton
+import io.github.superjojo79.initiative.ui.components.SelectableTile
 import io.github.superjojo79.initiative.ui.components.WrapRow
 import io.github.superjojo79.initiative.ui.theme.Palette
 import io.github.superjojo79.initiative.ui.theme.factionPrimary
@@ -78,6 +79,11 @@ fun HomeScreen(vm: AppViewModel) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
+
+        if (!vm.hasSave && !vm.tutorialDone) {
+            TutorialCard(onClick = vm::startTutorial)
+            Spacer(Modifier.height(14.dp))
+        }
 
         if (vm.hasSave) {
             PrimaryButton(
@@ -126,6 +132,15 @@ fun HomeScreen(vm: AppViewModel) {
             onClick = vm::openCodex,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (vm.hasSave || vm.tutorialDone) {
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(
+                text = if (vm.tutorialDone) "Rejouer le tutoriel" else "Tutoriel interactif",
+                onClick = vm::startTutorial,
+                modifier = Modifier.fillMaxWidth(),
+                accent = Palette.Gold,
+            )
+        }
         Spacer(Modifier.height(28.dp))
         Text(
             text = "Jeu hors ligne · 3 factions · 15 aptitudes · 6 réactions",
@@ -134,6 +149,34 @@ fun HomeScreen(vm: AppViewModel) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Carte d'accès mise en avant pour le tutoriel interactif : proposée en priorité à un nouveau
+ * joueur qui n'a pas encore de sauvegarde de campagne ni terminé le tutoriel.
+ */
+@Composable
+private fun TutorialCard(onClick: () -> Unit) {
+    SelectableTile(
+        selected = false,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        accent = Palette.Gold,
+        onClickLabel = "Lancer le tutoriel interactif",
+    ) {
+        Text(
+            text = "Tutoriel interactif",
+            style = MaterialTheme.typography.titleMedium,
+            color = Palette.Gold,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "Apprendre à jouer en 5 minutes, pas à pas",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.TextSecondary,
+        )
     }
 }
 

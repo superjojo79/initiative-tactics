@@ -24,6 +24,11 @@ fenêtre de réaction : elles sont la réponse aux défenses réactives.
 
 ## Contenu
 
+- **Tutoriel interactif** : la première mission jouée pas à pas en 8 étapes — sélection d'une unité,
+  déplacement, attaque avec aperçu, fin d'activation, tour adverse et fenêtre de réaction, terrain et
+  éléments. Un coach explique chaque écran, met le tour adverse en pause le temps de la lecture, ne
+  propose que des actions utiles et se laisse passer à tout moment. Aucune progression de campagne
+  n'est modifiée ; il se rejoue depuis l'accueil.
 - **3 factions** : Concorde Terrienne (humains), Ruche Xylar (insectoïdes), Registre (synthétiques).
 - **13 archétypes** aux rôles distincts (ligne, éclaireur, sapeur de guerre électronique, briseur, reine
   xylar, monolithe du Registre, essaim…), chacun avec une arme, des traits, des aptitudes et 6 talents.
@@ -47,7 +52,7 @@ fenêtre de réaction : elles sont la réponse aux défenses réactives.
 
 ## Captures
 
-Captures prises sur émulateur Android (Pixel 7, API 36), dans `docs/captures/` :
+Captures prises sur émulateur Android (Pixel 7, API 36), dans `docs/captures/` (accueil et tutoriel : version 0.2.0) :
 
 | Accueil | Campagne — missions | Briefing de mission |
 |---|---|---|
@@ -60,6 +65,14 @@ Captures prises sur émulateur Android (Pixel 7, API 36), dans `docs/captures/` 
 | Escarmouche — réglages | Codex |
 |---|---|
 | <img src="docs/captures/escarmouche.png" width="220" alt="Choix des factions, difficulté et graine"> | <img src="docs/captures/codex.png" width="220" alt="Codex des archétypes"> |
+
+| Tutoriel — déplacement guidé | Tutoriel — attaque | Tutoriel — tour adverse |
+|---|---|---|
+| <img src="docs/captures/tutoriel-deplacement.png" width="220" alt="Tutoriel, étape 3 : seules les cases de déplacement offrant une attaque ensuite sont proposées"> | <img src="docs/captures/tutoriel-attaque.png" width="220" alt="Tutoriel, étape 4 : cibles rouges à portée du Légionnaire"> | <img src="docs/captures/tutoriel-tour-adverse.png" width="220" alt="Tutoriel, étape 6 : tour adverse mis en pause le temps de la lecture"> |
+
+| Tutoriel — fenêtre de réaction | Tutoriel — victoire |
+|---|---|
+| <img src="docs/captures/tutoriel-reaction.png" width="220" alt="Tutoriel : fenêtre de réaction avec tirs de garde"> | <img src="docs/captures/tutoriel-victoire.png" width="220" alt="Écran de fin du tutoriel : aucune récompense de campagne"> |
 
 ## Architecture
 

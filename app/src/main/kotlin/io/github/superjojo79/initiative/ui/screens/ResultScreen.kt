@@ -73,11 +73,16 @@ fun ResultScreen(vm: AppViewModel) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = if (summary.victory) "VICTOIRE" else "DÉFAITE",
+                    text = when {
+                        summary.tutorialMode && summary.victory -> "Tutoriel terminé"
+                        summary.tutorialMode -> "Entraînement manqué"
+                        summary.victory -> "VICTOIRE"
+                        else -> "DÉFAITE"
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = verdictColor,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 3.sp,
+                    letterSpacing = if (summary.tutorialMode) 0.sp else 3.sp,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -123,6 +128,26 @@ fun ResultScreen(vm: AppViewModel) {
                     }
                 }
             }
+        } else if (summary.tutorialMode) {
+            SectionCard(title = "Tutoriel", accent = Palette.Gold) {
+                Text(
+                    text = if (summary.victory) {
+                        "Vous maîtrisez les bases : activation, déplacement, attaque et réactions. " +
+                            "Lancez la campagne pour mettre ces réflexes à l'épreuve sur dix missions."
+                    } else {
+                        "Ce n'est qu'un entraînement : relancez le tutoriel ou consultez le Codex pour " +
+                            "revoir les règles, puis tentez à nouveau."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.TextSecondary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Aucune récompense ni progression de campagne n'est modifiée par le tutoriel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.TextMuted,
+                )
+            }
         } else {
             SectionCard(title = "Escarmouche", accent = Palette.Cyan) {
                 val config = summary.skirmishConfig
@@ -157,6 +182,26 @@ fun ResultScreen(vm: AppViewModel) {
             SecondaryButton(
                 text = "Menu principal",
                 onClick = vm::goHome,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (summary.tutorialMode) {
+            PrimaryButton(
+                text = "Rejouer le tutoriel",
+                onClick = vm::replayTutorial,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (summary.victory) {
+                Spacer(Modifier.height(10.dp))
+                SecondaryButton(
+                    text = "Ouvrir la campagne",
+                    onClick = vm::openCampaign,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton(
+                text = "Retour à l'accueil",
+                onClick = vm::goResultBack,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {

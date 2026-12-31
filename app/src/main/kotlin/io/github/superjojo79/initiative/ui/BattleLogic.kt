@@ -88,8 +88,50 @@ private inline fun <T> safe(block: () -> T): T? = try {
     null
 }
 
-/** Recalcule les surlignages à partir de l'état moteur courant. Ne lève jamais. */
-fun computeHighlights(state: BattleState, ui: BattleUiState, catalog: Catalog): BattleHighlights {
+/**
+ * Parmi les cases [moveHexes], ne garde que celles qui laissent à l'unité [unitId] au moins un
+ * point d'action et une cible d'attaque après le déplacement simulé.
+ *
+ * Utilisé par le tutoriel à l'étape « Déplacez-vous » pour ne proposer que des cases permettant
+ * d'enchaîner sur l'étape « Attaquez une cible ». Chaque case est testée en simulant
+ * `Rules.apply(state, Action.Move(unitId, hex), catalog)` ; une case refusée par les règles, dont
+ * la simulation échoue ou qui ne laisse aucune cible est écartée. Ne lève jamais.
+ */
+fun movesWithAttackFollowUp(
+    state: BattleState,
+    unitId: Int,
+    catalog: Catalog,
+    moveHexes: Set<Hex>,
+): Set<Hex> {
+    if (moveHexes.isEmpty()) return emptySet()
+    val result = LinkedHashSet<Hex>()
+    for (hex in moveHexes) {
+        val res = safe { Rules.apply(state, Action.Move(unitId, hex), catalog) } ?: continue
+        val next = res.state ?: continue
+        if (res.error != null) continue
+        val pa = safe { Rules.paAvailable(next, unitId) } ?: 0
+        if (pa < 1) continue
+        val targets = safe { Rules.attackTargets(next, unitId) } ?: continue
+        if (targets.isNotEmpty()) result.add(hex)
+    }
+    return result
+}
+
+/**
+ * Recalcule les surlignages à partir de l'état moteur courant. Ne lève jamais.
+ *
+ * @param tutorialStep étape courante du coach de tutoriel (`null` hors tutoriel ou pour un
+ *   comportement standard). À l'étape [TutorialStep.MOVE], les cases bleues sont restreintes à
+ *   celles qui laissent une attaque possible ensuite ([movesWithAttackFollowUp]), avec repli sur
+ *   toutes les cases atteignables si aucune ne convient. À l'étape [TutorialStep.ATTACK], aucune
+ *   case bleue n'est affichée : seules les cibles rouges restent tactiles.
+ */
+fun computeHighlights(
+    state: BattleState,
+    ui: BattleUiState,
+    catalog: Catalog,
+    tutorialStep: TutorialStep? = null,
+): BattleHighlights {
     if (state.outcome != null || state.pending != null) return BattleHighlights()
     if (state.activeSide != Side.PLAYER) return BattleHighlights()
 
@@ -128,9 +170,17 @@ fun computeHighlights(state: BattleState, ui: BattleUiState, catalog: Catalog): 
 
     if (pa < 1) return BattleHighlights(activatableUnitIds = activatable)
 
-    val reachable = safe { Rules.movementRange(state, unitId) }?.keys ?: emptySet()
+    val rawReachable = safe { Rules.movementRange(state, unitId) }?.keys ?: emptySet()
     val attacks = (safe { Rules.attackTargets(state, unitId) } ?: emptyList()).toSet()
     val interacts = (safe { Rules.interactTargets(state, unitId) } ?: emptyList()).toSet()
+    val reachable = when (tutorialStep) {
+        // Tutoriel, étape « Déplacez-vous » : uniquement les cases qui laissent une attaque
+        // possible derrière ; garde-fou, si aucune ne convient, on garde toutes les cases bleues.
+        TutorialStep.MOVE -> movesWithAttackFollowUp(state, unitId, catalog, rawReachable).ifEmpty { rawReachable }
+        // Tutoriel, étape « Attaquez une cible » : plus de cases bleues, seules les cibles rouges restent.
+        TutorialStep.ATTACK -> emptySet()
+        else -> rawReachable
+    }
     return BattleHighlights(
         reachable = reachable,
         attackTargets = attacks,

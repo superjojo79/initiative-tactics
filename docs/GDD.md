@@ -200,4 +200,13 @@ d'action illégale, l'appelant retombe sur une action sûre en cas de rejet.
   panneau inférieur (fiche d'unité, PA, boutons d'action contextuels), bandeau de réaction hors tour
   (options avec coût et cible), journal des événements.
 - Écran de résultat (victoire/défaite, récompenses, montées de niveau).
+- Tutoriel interactif : la première mission (« Avant-poste silencieux ») rejouée avec le trio de départ
+  et l'IA Recrue, guidée par un panneau coach en 8 étapes — présentation, activation d'une unité,
+  déplacement, attaque, fin d'activation, tour adverse et réactions, terrain et éléments, puis jeu
+  libre. Le coach observe l'état moteur et les événements pour valider les étapes guidées ; il retient
+  le démarrage de l'IA tant que l'étape « tour adverse » n'est pas acquittée, filtre les cases bleues
+  à l'étape « déplacement » pour ne garder que celles qui laissent une attaque possible, et masque les
+  déplacements à l'étape « attaque ». « Passer le tutoriel » referme le coach sans toucher à la
+  partie. Le tutoriel n'écrit ni récompense ni progression de campagne ; sa réalisation est mémorisée
+  dans les préférences de l'application (`tutorial_done`).
 - Langues : français (défaut) et anglais ; bascule dans les options.
