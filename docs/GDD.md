@@ -210,3 +210,106 @@ d'action illégale, l'appelant retombe sur une action sûre en cas de rejet.
   partie. Le tutoriel n'écrit ni récompense ni progression de campagne ; sa réalisation est mémorisée
   dans les préférences de l'application (`tutorial_done`).
 - Langues : français (défaut) et anglais ; bascule dans les options.
+
+## 9. Risques techniques
+
+État des risques à la version 0.2.0, classés par domaine. Chaque point indique la parade déjà en place
+ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions du moteur et de l'application.
+
+### 9.1 Chaîne d'outils, CI et publication
+
+- **Décalage CodeQL / Kotlin** — le projet suit des versions très récentes (Kotlin 2.4.21, Gradle 9.9.1,
+  AGP 9.5.1, JDK 25, compileSdk 37.1, build-tools 37.0.0). La PR Dependabot de mise à jour Kotlin (2.5.0)
+  échoue sur l'analyse CodeQL `java-kotlin`, dont le parseur ne prend pas encore en charge les
+  métadonnées des versions de Kotlin supérieures ou égales à 2.4.30. *Parade* : PR laissée ouverte sans
+  fusion, workflows épinglant les actions par SHA, aucun contournement qui désactiverait l'analyse ; ne
+  fusionner qu'une fois CodeQL à jour.
+- **Ruptures d'écosystème** — Gradle 9 / AGP 9 / Compose BOM récentes imposent de suivre les notes de
+  version à chaque montée. *Parade* : le build CI (ubuntu-latest, JDK 25 Temurin, SDK Android 37) est la
+  référence et doit rester vert avant tout tag ; le workflow de release vérifie que le tag correspond
+  exactement à `versionName`.
+- **Incrément de version manuel** — `versionName` et `versionCode` sont édités à la main dans
+  `app/build.gradle.kts` ; un oubli fait échouer le workflow de release (garde-fou) ou publie une
+  préversion mal numérotée. *Parade* : garde-fou du tag, puis contrôle de la préversion publiée (nom,
+  APK, empreinte SHA-256, installation de l'APK).
+- **APK signé avec la clé de debug** — adapté aux tests fermés et aux préversions GitHub, mais pas
+  publiable sur le Play Store ; l'empreinte de signature de la CI diffère de celle d'un poste de
+  développement (désinstallation nécessaire pour installer un APK local par-dessus celui de la CI).
+  *Parade* : prévoir une clé de release dédiée, un App Bundle et la signature Play avant toute
+  diffusion publique.
+- **R8 et réduction de ressources désactivés** (`isMinifyEnabled = false`) — APK d'environ 14 Mo, sans
+  obfuscation. Acceptable pour une préversion ; *parade* : activer R8 avec les règles de conservation
+  `kotlinx.serialization` avant une vraie release.
+
+### 9.2 Persistance et compatibilité des sauvegardes
+
+- **Format de sauvegarde non migré** — la campagne est stockée dans les SharedPreferences
+  (`initiative_campaign.xml`, clé `campaign_json_v1`, JSON `kotlinx.serialization` avec un champ
+  `version: 1`). `ignoreUnknownKeys` tolère des ajouts de champs, mais aucune migration n'existe en cas
+  de changement incompatible (renommage ou suppression de champs, changement d'identifiants
+  d'archétypes ou d'équipement). *Parade* : toute évolution du schéma `CampaignState` passe par une
+  migration versionnée et des tests de `CampaignIo`.
+- **Sauvegarde illisible ignorée en silence** — `loadCampaign()` retourne `null` si le décodage échoue :
+  l'accueil repart sans sauvegarde et sans message. Risque de perte perçue comme une remise à zéro.
+  *Parade* : conserver la sauvegarde en échec, la signaler à l'utilisateur et proposer un export.
+- **`allowBackup="false"`** — choix délibéré pour éviter la restauration d'une sauvegarde incohérente
+  avec la version installée ; conséquence : ni sauvegarde cloud, ni transfert d'appareil, progression
+  perdue à la désinstallation. *Parade* : prévoir un export/import local de la campagne.
+- **Écriture asynchrone** — `prefs.edit().apply()`, `hasSave` passe à vrai même si l'écriture échoue en
+  cas de stockage saturé. Cas marginal, à surveiller si la sauvegarde grossit.
+
+### 9.3 Moteur, règles et performance
+
+- **Pureté du moteur** — `Rules.apply` est pur et déterministe, le module `:engine` est du Kotlin/JVM
+  sans Android et couvert par un seuil JaCoCo (80 % de lignes sur `rules/`, `battle/`, `campaign/`,
+  `session/`) et environ 200 tests. Le risque résiduel se déplace vers l'application (ViewModel,
+  écrans), couverte surtout par des tests unitaires de logique.
+- **Synchronisation interface / moteur** — le ViewModel détient une session de bataille mutable ; les
+  actions du joueur passent par `Rules.apply`, l'IA s'exécute sur `Dispatchers.Default` avec une garde
+  de 2000 étapes et l'interface lit des instantanés d'état. *Parade* : le moteur reste la seule source
+  de vérité, aucune mutation d'état depuis un composable.
+- **Coût des aperçus et filtres** — `movesWithAttackFollowUp` simule `Rules.apply` pour chaque case
+  atteignable afin de ne garder que celles qui laissent une attaque après un déplacement ;
+  `computeHighlights` évalue portées et chemins à chaque changement d'état. Risque de latence sur un
+  appareil d'entrée de gamme (minSdk 26). *Parade* : mesure sur appareil réel bas de gamme, mise en
+  cache par état si nécessaire.
+- **IA** — trois niveaux fondés sur l'évaluation d'états simulés par `Rules.apply` : aucune heuristique
+  ne peut produire d'action illégale, l'appelant retombe sur une action sûre en cas de rejet. Risque
+  résiduel de tours longs sur cartes chargées ou de choix sous-optimaux ; garde-fou `MAX_AI_STEPS`.
+- **Déterminisme des cartes** — escarmouches et campagne reposent sur des graines ; toute modification
+  de la génération change les cartes existantes. *Parade* : ne changer la génération qu'en
+  incrémentant la version de format/graine et documenter l'impact.
+
+### 9.4 Contenu, équilibrage et tutoriel
+
+- **Équilibrage** — le catalogue (`catalog/`) est la source de vérité (13 archétypes, 15 aptitudes,
+  6 talents par archétype hors unité invoquée, 3 paliers d'équipement par emplacement). Les
+  combinaisons talents + équipement + réactions peuvent produire des pics de puissance. *Parade* :
+  ajuster uniquement par le catalogue, couvrir les interactions par les tests du moteur, faire jouer
+  les trois niveaux d'IA.
+- **Tutoriel couplé à la première mission** — les repères du coach (cases de déplacement utiles,
+  cibles à portée) dépendent de « Avant-poste silencieux », du trio Légionnaire / Sapeur / Éclaireur et
+  de l'IA Recrue ; `TutorialHighlightsTest` fige les ensembles exacts. Toute retouche du catalogue, de
+  la mission ou des règles casse volontairement ces tests et impose de rejouer le parcours guidé sur
+  émulateur, qui reste la validation de référence.
+- **Étape 5/8 sautée si l'attaque consomme le dernier PA** — constaté en QA : le coach passe de
+  l'étape 4/8 à 6/8 car l'activation se termine d'elle-même. Sans impasse, mais l'étape « Terminer
+  l'activation » n'est alors jamais montrée. *Parade* : fusionner ou conditionner cette étape lors
+  d'une prochaine évolution du tutoriel.
+
+### 9.5 Interface, accessibilité et langues
+
+- **Interface non testée automatiquement** — pas de tests instrumentés dans la CI (pas de dossier
+  `androidTest`) : les écrans Compose (carte `Canvas`, coach, bandeaux de réaction) sont validés par QA
+  manuelle sur émulateur API 36 et par tests unitaires de la logique. *Parade* : captures de référence
+  dans `docs/captures/`, à étendre ; envisager des tests Compose si la surface d'écrans grandit.
+- **Pas de moteur graphique dédié** — la carte hexagonale est dessinée sur `Canvas` (choix d'un moteur
+  Kotlin pur plutôt que Godot) : ergonomie du tap sur hexagone, zoom et glissement à surveiller sur
+  petits écrans et en portrait. *Parade* : QA sur plusieurs tailles d'écran, `contentDescription` déjà
+  présents sur la carte et les boutons de zoom.
+- **Langue unique** — l'interface est en français uniquement (textes dans le code Compose et `Labels`),
+  sans écran Options ni ressources localisées, alors que le §8 décrit un basculement français/anglais
+  comme cible. *Parade* : extraire les textes en ressources `strings.xml` avant toute diffusion
+  internationale, puis couvrir l'anglais.
+- **Accessibilité** — contrastes de la palette sombre et tailles de texte non audités avec TalkBack et
+  la mise à l'échelle système. *Parade* : audit d'accessibilité avant publication élargie.
