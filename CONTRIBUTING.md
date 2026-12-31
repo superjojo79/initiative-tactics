@@ -22,4 +22,10 @@ Merci de l'intérêt porté au projet. Quelques repères avant de proposer une m
 ## Pull requests
 
 - Une branche par sujet, commit lisible, description du changement et de ses tests.
-- La CI doit être verte (tests, couverture, lint, assemblage de l'APK, CodeQL).
+- La branche `main` est protégée : aucune poussée directe, toute modification passe par une pull
+  request dont les contrôles doivent être verts (tests, couverture, lint, assemblage de l'APK, CodeQL,
+  revue des dépendances).
+- Les workflows épinglent chaque action par SHA complet ; le jeton `GITHUB_TOKEN` reste en lecture
+  seule sauf permission explicitement déclarée par job.
+- Ne jamais publier de secret ni de fichier local (`local.properties`, `dist/`, journaux) : la *push
+  protection* bloque le secret, le `.gitignore` couvre le reste.
