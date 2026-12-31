@@ -115,7 +115,14 @@ L'APK de debug est produit dans `app/build/outputs/apk/debug/app-debug.apk`.
   `actions`, requêtes `security-extended`, à chaque poussée, pull request et chaque lundi.
 - **Release** (`.github/workflows/release.yml`) : chaque tag `vX.Y.Z` publié produit une release
   GitHub préliminaire avec l'APK installable et son empreinte SHA-256.
-- **Dependabot** : mises à jour groupées des dépendances Gradle et des actions GitHub, chaque semaine.
+- **Revue des dépendances** : ajoutée à la CI sur chaque pull request (blocage au niveau haute sévérité).
+- **Scorecard** (`.github/workflows/scorecard.yml`) : analyse hebdomadaire de la posture de sécurité
+  (OpenSSF Scorecard) publiée dans l'onglet Sécurité.
+- **Dependabot** : mises à jour groupées des dépendances Gradle et des actions GitHub, chaque semaine,
+  alertes et mises à jour de sécurité automatiques activées.
+- **Sécurité du dépôt** : voir [SECURITY.md](SECURITY.md) — branche `main` et tags `v*` protégés,
+  secret scanning avec push protection, signalement privé de vulnérabilités, actions épinglées par SHA
+  et restreintes à une liste explicite, attestation de provenance des APK publiés.
 
 ## Feuille de route
 
