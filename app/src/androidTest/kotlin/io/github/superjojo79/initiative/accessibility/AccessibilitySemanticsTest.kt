@@ -319,11 +319,30 @@ class AccessibilitySemanticsTest {
         vm.launchSkirmish()
         setContent { BattleScreen(vm) }
         waitForTag("battle_map")
-        // Selon l'initiative, l'IA peut jouer le premier tour avant que le joueur choisisse une unité.
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            !vm.aiThinking &&
+        // Selon l'initiative, l'IA peut jouer le premier tour avant que le joueur choisisse une
+        // unité. Si ce tour ouvre une fenêtre de réaction joueur, elle est déclinée pour rendre la
+        // main (sinon l'attente ne se termine jamais sur les graines qui déclenchent une attaque).
+        var fenetresReaction = 0
+        while (fenetresReaction < 12) {
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                vm.battleState?.pending?.side == Side.PLAYER ||
+                    (!vm.aiThinking &&
+                        vm.battleState?.activeSide == Side.PLAYER &&
+                        vm.highlights.activatableUnitIds.isNotEmpty())
+            }
+            if (!vm.aiThinking && vm.battleState?.pending?.side == Side.PLAYER) {
+                waitForTag("reaction_decline")
+                composeRule.onNodeWithTag("reaction_decline").performScrollTo().performClick()
+                fenetresReaction++
+                composeRule.waitForIdle()
+                continue
+            }
+            if (!vm.aiThinking &&
                 vm.battleState?.activeSide == Side.PLAYER &&
                 vm.highlights.activatableUnitIds.isNotEmpty()
+            ) {
+                break
+            }
         }
         waitForTag("battle_unit_tile_1")
         composeRule.waitForIdle()

@@ -18,6 +18,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "0.2.0"
+        // Tests instrumentés Compose (JUnit4) : voir docs/QA-ANDROID.md.
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -66,6 +67,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // Hôte vide pour createComposeRule() (tests instrumentés uniquement).
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
