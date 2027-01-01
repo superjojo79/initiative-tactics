@@ -73,3 +73,13 @@ tasks.jacocoTestCoverageVerification {
 tasks.check {
     dependsOn(tasks.jacocoTestCoverageVerification)
 }
+
+// Benchmark IA reproductible : tâche séparée, volontairement absente de `test` et de `check`.
+tasks.register<JavaExec>("aiBenchmark") {
+    group = "verification"
+    description = "Compare les trois niveaux d'IA sur des scénarios reproductibles (hors CI de test)."
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("io.github.superjojo79.initiative.engine.ai.AiBenchmarkKt")
+    args("--report", layout.buildDirectory.file("reports/ai-benchmark.md").get().asFile.absolutePath)
+}
