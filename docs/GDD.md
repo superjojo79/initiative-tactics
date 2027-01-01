@@ -218,12 +218,15 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
 
 ### 9.1 Chaîne d'outils, CI et publication
 
-- **Décalage CodeQL / Kotlin** — le projet suit des versions très récentes (Kotlin 2.4.21, Gradle 9.9.1,
-  AGP 9.5.1, JDK 25, compileSdk 37.1, build-tools 37.0.0). La PR Dependabot de mise à jour Kotlin (2.5.0)
-  échoue sur l'analyse CodeQL `java-kotlin`, dont le parseur ne prend pas encore en charge les
-  métadonnées des versions de Kotlin supérieures ou égales à 2.4.30. *Parade* : PR laissée ouverte sans
-  fusion, workflows épinglant les actions par SHA, aucun contournement qui désactiverait l'analyse ; ne
-  fusionner qu'une fois CodeQL à jour.
+- **Décalage CodeQL / Kotlin** — le projet suit des versions très récentes (Kotlin 2.4.21, Gradle 9.9.4,
+  AGP 9.5.3, JDK 25, compileSdk 37.1, build-tools 37.0.0). CodeQL 2.27.7 (dernière version publiée de
+  `codeql-action`) refuse les compilateurs Kotlin supérieurs ou égaux à 2.4.30 : la montée vers Kotlin 2.5.0
+  fait échouer l'analyse `java-kotlin` (« Kotlin version 2.5.0 is too recent »). Le support est en cours en
+  amont (github/codeql#23167, github/codeql#23511) et attendu avec CodeQL 2.27.8. *Parade* : Kotlin est
+  plafonné à 2.4.21, les autres montées (AGP, Gradle) sont intégrées séparément, et `.github/dependabot.yml`
+  ignore `org.jetbrains.kotlin.*` à partir de 2.4.30 pour ne pas recréer de PR vouée à l'échec. À faire
+  quand `codeql-action` embarque CodeQL 2.27.8 ou plus : retirer ce bloc `ignore`, mettre Kotlin à jour, et
+  supprimer la note de plafond dans `gradle/libs.versions.toml`. Aucun contournement ne désactive l'analyse.
 - **Ruptures d'écosystème** — Gradle 9 / AGP 9 / Compose BOM récentes imposent de suivre les notes de
   version à chaque montée. *Parade* : le build CI (ubuntu-latest, JDK 25 Temurin, SDK Android 37) est la
   référence et doit rester vert avant tout tag ; le workflow de release vérifie que le tag correspond
