@@ -47,12 +47,21 @@ class BattleSession(
         return state.activeSide == aiSide
     }
 
+    /** Décision d'IA appliquée : action choisie et résultat moteur associé. */
+    data class AiStep(val action: Action, val result: ApplyResult)
+
     /**
      * Joue une décision de l'IA. Renvoie null si ce n'est pas à l'IA de décider ou si elle n'a plus
      * rien à activer. Si l'IA propose une action illégale, une fin d'activation de secours garantit
      * que la partie progresse malgré tout.
      */
-    fun stepAi(): ApplyResult? {
+    fun stepAi(): ApplyResult? = stepAiWithAction()?.result
+
+    /**
+     * Variante de [stepAi] exposant l'action effectivement appliquée (utile pour enregistrer le
+     * journal de rejeu d'un checkpoint). Renvoie null dans les mêmes cas que [stepAi].
+     */
+    fun stepAiWithAction(): AiStep? {
         if (!isAiTurn()) return null
         val pending = state.pending
         if (pending != null) {
@@ -62,7 +71,7 @@ class BattleSession(
             } else {
                 Action.DeclineReaction
             }
-            return apply(action)
+            return AiStep(action, apply(action))
         }
 
         // Tour d'activation de l'IA : sans unité active, il faut au moins une unité activable.
@@ -70,21 +79,23 @@ class BattleSession(
 
         val proposed = ai.chooseAction(state, catalog)
         val result = apply(proposed)
-        if (result.ok) return result
+        if (result.ok) return AiStep(proposed, result)
 
         // Plan B : terminer l'activation en cours pour ne jamais bloquer la manche.
         val activeId = state.activeUnitId
         if (activeId != null) {
-            val fallback = apply(Action.EndActivation(activeId))
-            if (fallback.ok) return fallback
+            val fallbackAction = Action.EndActivation(activeId)
+            val fallback = apply(fallbackAction)
+            if (fallback.ok) return AiStep(fallbackAction, fallback)
         } else {
             val candidate = Rules.activatableUnits(state, aiSide).firstOrNull()
             if (candidate != null) {
-                val fallback = apply(Action.EndActivation(candidate))
-                if (fallback.ok) return fallback
+                val fallbackAction = Action.EndActivation(candidate)
+                val fallback = apply(fallbackAction)
+                if (fallback.ok) return AiStep(fallbackAction, fallback)
             }
         }
-        return result
+        return AiStep(proposed, result)
     }
 
     /**

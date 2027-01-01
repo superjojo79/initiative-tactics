@@ -56,5 +56,22 @@ data class BattleResultSummary(
     val tutorialMode: Boolean = false,
 )
 
+/**
+ * Bataille de campagne interrompue, proposée à la reprise au démarrage (#13).
+ *
+ * @property missionId identifiant de la mission à reprendre.
+ * @property missionTitle titre lisible de la mission.
+ * @property round manche à laquelle la bataille reprendra.
+ * @property awaitingReaction `true` si la reprise retombe sur une fenêtre de réaction du joueur.
+ * @property battleFinished `true` si la bataille était terminée sans que la récompense soit réglée.
+ */
+data class PendingBattleResume(
+    val missionId: String,
+    val missionTitle: String,
+    val round: Int,
+    val awaitingReaction: Boolean,
+    val battleFinished: Boolean = false,
+)
+
 /** Génère une graine de carte positive et lisible. */
 fun randomSeed(): Long = Random.nextLong(1L, 1_000_000_000L)

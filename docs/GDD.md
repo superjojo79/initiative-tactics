@@ -269,6 +269,31 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
 - **Écriture synchronisée** — les sauvegardes passent par `LocalStore.write` (`SharedPreferences`
   `commit()` transactionnel) : un échec d'écriture (stockage saturé) est détecté, signalé par
   `storageError`, et `hasSave` n'est pas modifié ; l'état en mémoire reste jouable.
+- **Reprise d'une bataille de campagne (#13)** — une mission en cours est enregistrée dans un
+  checkpoint versionné distinct de la campagne (clé `battle_checkpoint_v1`, JSON `BattleCheckpoint`
+  avec `version: 1`, `attemptId`, `missionId`, difficulté, escouade déployée et journal ordonné des
+  actions). Le moteur étant déterministe, la bataille est reconstruite en rejouant ces actions
+  (`BattleCheckpointIo.resume`) jusqu'au tour exact, fenêtre de réaction du joueur comprise ; aucune
+  sérialisation de l'état interne `BattleState` n'est nécessaire. Le checkpoint est réécrit après
+  chaque action du joueur et chaque salve d'actions de l'IA. La sauvegarde de campagne
+  `campaign_json_v1` reste au format v1 inchangé : une installation existante sans checkpoint reste
+  pleinement compatible et ne se voit proposer aucune reprise. *Limites explicites* : la reprise est
+  indisponible (message `resumeNotice` sur l'accueil) si le checkpoint est illisible, d'une version
+  inconnue, si une action est refusée au rejeu, ou si son écriture échoue (`storageError` +
+  `battleNotice`, bataille jouable sans reprise) ; un abandon de mission supprime le checkpoint sans
+  toucher à la campagne.
+- **Idempotence de la récompense de mission (#13)** — la validation d'une mission écrit dans un même
+  `commit` la campagne mise à jour, la suppression du checkpoint et l'identifiant de tentative
+  récompensée (`last_rewarded_attempt`). Au démarrage, un checkpoint dont la tentative figure déjà
+  dans `last_rewarded_attempt` est écarté avec un message (« récompense déjà appliquée ») sans
+  toucher à la campagne : une récompense n'est jamais appliquée deux fois, même si le processus meurt
+  juste après la validation ou si un ancien checkpoint est rejoué.
+- **Continuité de version (politique de mise à jour)** — les checkpoints portent leur propre numéro
+  de version (`BattleCheckpointIo.VERSION`). Une version inconnue est refusée explicitement, jamais
+  relue approximativement ; une future évolution incompatible devra soit incrémenter cette version
+  avec une migration douce, soit déclarer la reprise indisponible. Comme pour `campaign_json_v1`, la
+  règle est : pas de rétrocompatibilité en dessous d'une version déjà migrée, mais préservation des
+  sauvegardes v1 existantes et message clair à chaque fois qu'une reprise ne peut pas être assurée.
 
 ### 9.3 Moteur, règles et performance
 
