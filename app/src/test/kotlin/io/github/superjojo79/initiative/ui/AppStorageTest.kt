@@ -24,9 +24,16 @@ class AppStorageTest {
         var failReads: Boolean = false
         var failWrites: Boolean = false
 
+        val booleans: MutableMap<String, Boolean> = mutableMapOf()
+
         override fun get(key: String): String? {
             if (failReads) throw IllegalStateException("lecture impossible")
             return data[key]
+        }
+
+        override fun getBoolean(key: String): Boolean? {
+            if (failReads) throw IllegalStateException("lecture impossible")
+            return booleans[key]
         }
 
         override fun write(vararg entries: Pair<String, String?>): Boolean {
@@ -34,6 +41,12 @@ class AppStorageTest {
             for ((key, value) in entries) {
                 if (value == null) data.remove(key) else data[key] = value
             }
+            return true
+        }
+
+        override fun writeBoolean(key: String, value: Boolean): Boolean {
+            if (failWrites) return false
+            booleans[key] = value
             return true
         }
     }
@@ -137,5 +150,135 @@ class AppStorageTest {
         assertTrue(vm.hasSave)
         assertNull(vm.storageError)
         assertEquals(CampaignRules.newCampaign(), CampaignIo.decode(store.data.getValue(AppViewModel.KEY_CAMPAIGN)))
+    }
+
+    /**
+     * Faux [android.content.SharedPreferences] typé comme Android : relire une clé booléenne via
+     * `getString` lève une `ClassCastException`, ce qui reproduit le comportement d'une installation
+     * existante.
+     */
+    private class FakeSharedPreferences : android.content.SharedPreferences {
+        val values: MutableMap<String, Any> = mutableMapOf()
+
+        override fun getAll(): MutableMap<String, *> = values.toMutableMap()
+
+        override fun getString(key: String, defValue: String?): String? {
+            if (!values.containsKey(key)) return defValue
+            return values[key] as String
+        }
+
+        override fun getStringSet(key: String, defValues: MutableSet<String>?): MutableSet<String>? {
+            if (!values.containsKey(key)) return defValues
+            @Suppress("UNCHECKED_CAST")
+            return values[key] as MutableSet<String>
+        }
+
+        override fun getInt(key: String, defValue: Int): Int =
+            if (!values.containsKey(key)) defValue else values[key] as Int
+
+        override fun getLong(key: String, defValue: Long): Long =
+            if (!values.containsKey(key)) defValue else values[key] as Long
+
+        override fun getFloat(key: String, defValue: Float): Float =
+            if (!values.containsKey(key)) defValue else values[key] as Float
+
+        override fun getBoolean(key: String, defValue: Boolean): Boolean =
+            if (!values.containsKey(key)) defValue else values[key] as Boolean
+
+        override fun contains(key: String): Boolean = values.containsKey(key)
+
+        override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+            private val pending: MutableMap<String, Any?> = mutableMapOf()
+
+            override fun putString(key: String, value: String?): android.content.SharedPreferences.Editor {
+                pending[key] = value
+                return this
+            }
+
+            override fun putStringSet(key: String, values: MutableSet<String>?): android.content.SharedPreferences.Editor {
+                pending[key] = values
+                return this
+            }
+
+            override fun putInt(key: String, value: Int): android.content.SharedPreferences.Editor {
+                pending[key] = value
+                return this
+            }
+
+            override fun putLong(key: String, value: Long): android.content.SharedPreferences.Editor {
+                pending[key] = value
+                return this
+            }
+
+            override fun putFloat(key: String, value: Float): android.content.SharedPreferences.Editor {
+                pending[key] = value
+                return this
+            }
+
+            override fun putBoolean(key: String, value: Boolean): android.content.SharedPreferences.Editor {
+                pending[key] = value
+                return this
+            }
+
+            override fun remove(key: String): android.content.SharedPreferences.Editor {
+                pending[key] = null
+                return this
+            }
+
+            override fun clear(): android.content.SharedPreferences.Editor {
+                values.clear()
+                return this
+            }
+
+            override fun commit(): Boolean {
+                for ((key, value) in pending) {
+                    if (value == null) values.remove(key) else values[key] = value
+                }
+                pending.clear()
+                return true
+            }
+
+            override fun apply() {
+                commit()
+            }
+        }
+
+        override fun registerOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+
+        override fun unregisterOnSharedPreferenceChangeListener(
+            listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?,
+        ) = Unit
+    }
+
+    @Test
+    fun `une installation v1 conserve tutorial_done booleen sans erreur de lecture`() {
+        val prefs = FakeSharedPreferences()
+        val saved = CampaignRules.newCampaign().copy(credits = 77, missionIndex = 2)
+        // État laissé par l'ancienne version : sauvegarde JSON v1 + booléen tutorial_done.
+        prefs.values[AppViewModel.KEY_CAMPAIGN] = CampaignIo.encode(saved)
+        prefs.values[AppViewModel.KEY_TUTORIAL_DONE] = true
+        val store = SharedPreferencesStore(prefs)
+
+        // Le faux stockage a bien le comportement Android sur une lecture mal typée.
+        val wrongType = runCatching { prefs.getString(AppViewModel.KEY_TUTORIAL_DONE, null) }.exceptionOrNull()
+        assertTrue(wrongType is ClassCastException)
+
+        val vm = newViewModel(store)
+
+        assertNull(vm.storageError)
+        assertTrue(vm.hasSave)
+        assertTrue(vm.tutorialDone)
+        assertEquals(saved, vm.campaign)
+        // La relecture typée ne modifie pas la valeur booléenne historique.
+        assertEquals(true, prefs.values[AppViewModel.KEY_TUTORIAL_DONE])
+
+        // Les écritures suivantes restent typées : booléen pour tutorial_done, chaîne pour la campagne.
+        store.writeBoolean(AppViewModel.KEY_TUTORIAL_DONE, true)
+        assertTrue(prefs.values[AppViewModel.KEY_TUTORIAL_DONE] is Boolean)
+        vm.toggleSquad(0)
+        assertTrue(prefs.values[AppViewModel.KEY_CAMPAIGN] is String)
+        assertNull(vm.storageError)
     }
 }

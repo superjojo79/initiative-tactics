@@ -155,8 +155,12 @@ class AppViewModel @JvmOverloads constructor(
         return state
     }
 
+    /**
+     * Lit le drapeau du tutoriel au format booléen historique (`putBoolean`). Compatible avec les
+     * installations existantes : la clé n'est jamais relue comme une chaîne.
+     */
     private fun readTutorialDone(): Boolean = try {
-        store.get(KEY_TUTORIAL_DONE) == VALUE_TRUE
+        store.getBoolean(KEY_TUTORIAL_DONE) ?: false
     } catch (e: Exception) {
         storageError = MSG_LOAD_FAILED
         false
@@ -185,7 +189,7 @@ class AppViewModel @JvmOverloads constructor(
     /** Marque le tutoriel comme réussi et persiste le drapeau (sans toucher à la campagne). */
     private fun markTutorialDone() {
         tutorialDone = true
-        val ok = runCatching { store.write(KEY_TUTORIAL_DONE to VALUE_TRUE) }.getOrDefault(false)
+        val ok = runCatching { store.writeBoolean(KEY_TUTORIAL_DONE, true) }.getOrDefault(false)
         if (!ok) storageError = MSG_SAVE_FAILED
     }
 
@@ -1105,7 +1109,6 @@ class AppViewModel @JvmOverloads constructor(
         const val PREFS_NAME = "initiative_campaign"
         const val KEY_CAMPAIGN = "campaign_json_v1"
         const val KEY_TUTORIAL_DONE = "tutorial_done"
-        const val VALUE_TRUE = "true"
         const val MSG_LOAD_FAILED =
             "Lecture de la sauvegarde locale impossible : une nouvelle campagne est proposée."
         const val MSG_SAVE_INVALID =
