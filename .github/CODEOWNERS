@@ -1,0 +1,16 @@
+# Propriétaires proposés des fichiers sensibles (voir docs/GOUVERNANCE.md).
+# Tant que le ruleset « Protection de main » n'exige ni revue des propriétaires
+# de code ni approbation (un seul mainteneur aujourd'hui), ce fichier documente
+# les périmètres et déclenche une demande de relecture sur les pull requests.
+# Ajouter ici le deuxième relecteur autorisé avant d'activer l'approbation.
+
+/.github/workflows/  @superjojo79
+/.github/actions/    @superjojo79
+/.github/dependabot.yml @superjojo79
+/.github/CODEOWNERS  @superjojo79
+/gradle/             @superjojo79
+/gradlew             @superjojo79
+/gradlew.bat         @superjojo79
+/docs/RELEASE.md     @superjojo79
+/docs/GOUVERNANCE.md @superjojo79
+/SECURITY.md         @superjojo79
