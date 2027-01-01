@@ -3,6 +3,7 @@ package io.github.superjojo79.initiative.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -29,7 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,6 +134,7 @@ fun SectionCard(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         color = Palette.TextPrimary,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -267,7 +274,9 @@ fun MessageBanner(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Palette.TextPrimary,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             TextButton(
                 onClick = onDismiss,
@@ -298,8 +307,13 @@ fun TabBar(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = TOUCH_MIN)
+                    .testTag("tab_$index")
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.Tab, onClickLabel = label) { onSelect(index) },
+                    .selectable(
+                        selected = selected,
+                        role = Role.Tab,
+                        onClick = { onSelect(index) },
+                    ),
                 shape = RoundedCornerShape(12.dp),
                 color = if (selected) Palette.Accent.copy(alpha = 0.22f) else Palette.Surface,
                 border = BorderStroke(1.dp, if (selected) Palette.Accent else Palette.Border),
@@ -333,14 +347,31 @@ fun SelectableTile(
     enabled: Boolean = true,
     accent: Color = Palette.Accent,
     onClickLabel: String? = null,
+    role: Role = Role.RadioButton,
+    exposeSelected: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val background = if (selected) accent.copy(alpha = 0.16f) else Palette.Surface
     val border = if (selected) accent else Palette.Border
+    val interaction = modifier.clip(RoundedCornerShape(14.dp)).let { base ->
+        if (exposeSelected) {
+            base.selectable(
+                selected = selected,
+                enabled = enabled,
+                role = role,
+                onClick = onClick,
+            )
+        } else {
+            base.clickable(
+                enabled = enabled,
+                role = role,
+                onClickLabel = onClickLabel,
+                onClick = onClick,
+            )
+        }
+    }
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = onClickLabel, onClick = onClick),
+        modifier = interaction,
         shape = RoundedCornerShape(14.dp),
         color = background,
         border = BorderStroke(if (selected) 2.dp else 1.dp, border),
@@ -426,17 +457,28 @@ fun ToolbarTextButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    selected: Boolean = false,
+    selected: Boolean? = null,
     color: Color = Palette.Accent,
+    role: Role = Role.Button,
 ) {
+    val isSelected = selected == true
+    val base = modifier
+        .heightIn(min = 44.dp)
+        .clip(RoundedCornerShape(10.dp))
+    val interaction = if (selected != null) {
+        base.selectable(
+            selected = selected,
+            role = role,
+            onClick = onClick,
+        )
+    } else {
+        base.clickable(role = role, onClickLabel = text, onClick = onClick)
+    }
     Surface(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = text, onClick = onClick),
+        modifier = interaction,
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) color.copy(alpha = 0.22f) else Palette.SurfaceElevated,
-        border = BorderStroke(1.dp, if (selected) color else Palette.Border),
+        color = if (isSelected) color.copy(alpha = 0.22f) else Palette.SurfaceElevated,
+        border = BorderStroke(1.dp, if (isSelected) color else Palette.Border),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -446,7 +488,7 @@ fun ToolbarTextButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) color else Palette.TextPrimary,
+                color = if (isSelected) color else Palette.TextPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
             )

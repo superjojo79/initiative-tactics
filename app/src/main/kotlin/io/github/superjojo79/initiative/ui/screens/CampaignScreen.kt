@@ -733,6 +733,8 @@ private fun TalentTierBlock(
                         modifier = Modifier.fillMaxWidth(),
                         accent = Palette.Gold,
                         onClickLabel = "Choisir le talent ${option.name.fr}",
+                        role = androidx.compose.ui.semantics.Role.Button,
+                        exposeSelected = false,
                     ) {
                         Text(
                             text = option.name.fr,
