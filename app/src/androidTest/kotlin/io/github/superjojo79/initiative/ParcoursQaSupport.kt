@@ -4,10 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import io.github.superjojo79.initiative.engine.model.Hex
 import io.github.superjojo79.initiative.ui.AppViewModel
@@ -16,16 +17,21 @@ import io.github.superjojo79.initiative.ui.HexLayout
 /**
  * Utilitaires partagés par les tests instrumentés de parcours (QA Android).
  *
- * La carte de bataille est un `Canvas` sans sémantique par case : les tests calculent la position
- * écran d'un hexagone avec [HexLayout] (le même calcul que la vue) puis injectent un appui réel.
+ * Le parcours principal passe par le panneau accessible (#12) : boutons tagués pour les unités,
+ * destinations et cibles. La carte de bataille reste un `Canvas` sans sémantique par case (elle
+ * expose seulement un résumé `contentDescription` et le tag `battle_map`) : les helpers
+ * géométriques calculent la position écran d'un hexagone avec [HexLayout] (le même calcul que la
+ * vue) puis injectent un appui réel pour vérifier aussi le chemin tactile de la carte.
  * L'état exposé par [AppViewModel] sert d'oracle pour choisir des cases déterministes, sans lire ni
- * modifier le comportement de jeu. Quand #12 ajoutera des sémantiques de cases, seuls les helpers
- * de ce fichier auront besoin d'être adaptés.
+ * modifier le comportement de jeu.
  */
 
-/** Description de la carte hexagonale (définie dans `HexMap.kt`). */
-internal const val DESCRIPTION_CARTE: String =
-    "Carte de bataille hexagonale. Pincez pour zoomer, glissez pour déplacer la vue."
+/** Tag du Canvas de la carte hexagonale (défini dans `HexMap.kt`, #12). */
+internal const val TAG_CARTE: String = "battle_map"
+
+/** Tag du panneau de sélection accessible et du bouton qui l'ouvre (#12). */
+internal const val TAG_PANNEAU_ACCESSIBLE: String = "accessible_panel"
+internal const val TAG_BOUTON_PANNEAU: String = "open_accessible_panel"
 
 internal const val PREFS_CAMPAGNE: String = "initiative_campaign"
 internal const val CLE_CAMPAGNE: String = "campaign_json_v1"
@@ -58,6 +64,26 @@ internal fun ComposeTestRule.attendreAbsenceTexte(
     }
 }
 
+/** Attend qu'un nœud portant [tag] soit présent dans l'arbre sémantique. */
+internal fun ComposeTestRule.attendreTag(
+    tag: String,
+    delaiMs: Long = DELAI_ATTENTE_MS,
+) {
+    waitUntil(delaiMs) {
+        onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    }
+}
+
+/** Attend qu'un nœud portant [tag] ait disparu de l'arbre sémantique. */
+internal fun ComposeTestRule.attendreAbsenceTag(
+    tag: String,
+    delaiMs: Long = DELAI_ATTENTE_MS,
+) {
+    waitUntil(delaiMs) {
+        onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+    }
+}
+
 /** Attend qu'une condition d'état exposée par le ViewModel devienne vraie. */
 internal fun ComposeTestRule.attendreEtat(
     delaiMs: Long = DELAI_ATTENTE_MS,
@@ -77,7 +103,7 @@ internal data class GeometrieCarte(
 
 /** Recalcule la disposition de la carte à partir de l'état courant (taille du Canvas, champ de bataille). */
 internal fun ComposeTestRule.geometrieCarte(vm: AppViewModel): GeometrieCarte {
-    val noeud = onNodeWithContentDescription(DESCRIPTION_CARTE).fetchSemanticsNode()
+    val noeud = onNodeWithTag(TAG_CARTE).fetchSemanticsNode()
     val etat = checkNotNull(vm.battleState) { "Aucune bataille affichée" }
     val densite = noeud.layoutInfo.density.density
     val layout = HexLayout.fit(
@@ -121,7 +147,7 @@ internal fun ComposeTestRule.hexesTapables(vm: AppViewModel, hexes: Collection<H
 internal fun ComposeTestRule.tapperHexe(vm: AppViewModel, hex: Hex) {
     val geo = geometrieCarte(vm)
     val point = geo.centreEcran(vm, hex)
-    onNodeWithContentDescription(DESCRIPTION_CARTE).performTouchInput { click(point) }
+    onNodeWithTag(TAG_CARTE).performTouchInput { click(point) }
 }
 
 /**

@@ -1,11 +1,11 @@
 package io.github.superjojo79.initiative
 
 import android.content.Context
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,6 +21,7 @@ import io.github.superjojo79.initiative.ui.AppScreen
 import io.github.superjojo79.initiative.ui.AppViewModel
 import io.github.superjojo79.initiative.ui.TutorialStep
 import io.github.superjojo79.initiative.ui.displayName
+import io.github.superjojo79.initiative.ui.sortedForAccessibility
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,10 +38,13 @@ import org.junit.runner.RunWith
  *
  * Scénarios couverts :
  * 1. accueil, ouverture du tutoriel, passage du coach puis sortie de la bataille ;
- * 2. tutoriel déterministe complet : sélection, déplacement, attaque, fenêtre de réaction
- *    (Tir de garde), retour au tour du joueur et sortie ;
- * 3. escarmouche (difficulté Recrue), sélection d'unité, déplacement, sortie, et vérification que
- *    la campagne persistée reste strictement inchangée.
+ * 2. tutoriel déterministe complet via le panneau accessible (#12) : sélection, déplacement,
+ *    attaque (annulation puis confirmation), fenêtre de réaction taguée (Tir de garde), retour au
+ *    tour du joueur et sortie ;
+ * 3. escarmouche (difficulté Recrue), sélection d'unité et déplacement via le panneau accessible,
+ *    sortie, et vérification que la campagne persistée reste strictement inchangée ;
+ * 4. non-régression du chemin tactile : appui géométrique sur la carte taguée `battle_map` pour
+ *    déplacer le Légionnaire du tutoriel.
  *
  * Le tutoriel est le scénario déterministe de référence (première mission du catalogue, trio de
  * départ, IA recrue) : la fenêtre de réaction y survient à coup sûr au premier tour adverse. En
@@ -125,31 +129,44 @@ class ParcoursFumeeTest {
         composeRule.attendreTexte("Activez une unité")
         composeRule.onNodeWithText("Tutoriel · étape 2/8").assertExists()
 
-        // Sélection du Légionnaire dans la liste des unités activables.
+        // Sélection du Légionnaire via le panneau de sélection accessible (#12).
         val legionnaire = vm.battleState!!.units.values.first { it.alive && it.side == Side.PLAYER && it.archetypeId == "legionnaire" }
         val nomLegionnaire = legionnaire.displayName(vm.catalog)
-        composeRule.onNode(hasText(nomLegionnaire) and hasClickAction()).performClick()
+        val tagLegionnaire = "accessible_unit_${legionnaire.id}"
+        composeRule.onNodeWithTag(TAG_BOUTON_PANNEAU).performScrollTo().performClick()
+        composeRule.attendreTag(TAG_PANNEAU_ACCESSIBLE)
+        composeRule.onNodeWithTag(TAG_PANNEAU_ACCESSIBLE).assertExists()
+        composeRule.attendreTexte("Unités à activer (3)")
+        composeRule.onNodeWithText("Activer $nomLegionnaire", substring = true).assertExists()
+        composeRule.attendreTag(tagLegionnaire)
+        composeRule.onNodeWithTag(tagLegionnaire).performScrollTo().performClick()
         composeRule.attendreEtat {
             vm.battleUi.selectedUnitId == legionnaire.id &&
                 vm.tutorialCoach?.step == TutorialStep.MOVE &&
                 vm.highlights.reachable.isNotEmpty()
         }
+        composeRule.onNodeWithTag(tagLegionnaire).performScrollTo().assertIsSelected()
         composeRule.onNodeWithText("Déplacez-vous").assertExists()
         composeRule.onNodeWithText("Tutoriel · étape 3/8").assertExists()
 
-        // Déplacement sur une case bleue (choisie dans les surlignages exposés par le ViewModel).
+        // Déplacement vers la case déterministe du scénario tutoriel (ordre q puis r, comme avant
+        // #12), choisie dans le panneau accessible via son tag.
         val positionInitiale = legionnaire.pos
-        val destination = composeRule.tapperHexeSur(vm, vm.highlights.reachable)
+        val destination = vm.highlights.reachable.sortedWith(compareBy({ it.q }, { it.r })).first()
+        val tagDestination = "accessible_destination_${destination.q}_${destination.r}"
+        composeRule.attendreTag(tagDestination)
+        composeRule.onNodeWithTag(tagDestination).performScrollTo().performClick()
         composeRule.attendreEtat {
             vm.battleState?.units?.get(legionnaire.id)?.pos == destination &&
                 vm.tutorialCoach?.step == TutorialStep.ATTACK
         }
+        composeRule.onNodeWithTag(TAG_PANNEAU_ACCESSIBLE).assertDoesNotExist()
         composeRule.onNodeWithText("Attaquez une cible").assertExists()
         composeRule.onNodeWithText("Tutoriel · étape 4/8").assertExists()
         assertNotEquals(positionInitiale, destination)
         assertEquals(1, vm.battleState!!.units[legionnaire.id]!!.pa)
 
-        // Attaque sur une unité ennemie à portée : aperçu puis confirmation.
+        // Attaque sur une unité ennemie à portée via le panneau, avec annulation puis confirmation.
         val ciblesUnites = vm.highlights.attackTargets.filter { hex ->
             vm.battleState!!.units.values.any { it.alive && it.side == Side.ENEMY && it.pos == hex }
         }
@@ -157,9 +174,18 @@ class ParcoursFumeeTest {
         val cibleAttaque = ciblesUnites.sortedWith(compareBy({ it.q }, { it.r })).first()
         val uniteCiblee = vm.battleState!!.units.values.first { it.alive && it.side == Side.ENEMY && it.pos == cibleAttaque }
         val pvAvant = uniteCiblee.hp
-        composeRule.tapperHexe(vm, cibleAttaque)
+        val tagAttaque = "accessible_attack_${cibleAttaque.q}_${cibleAttaque.r}"
+        composeRule.onNodeWithTag(TAG_BOUTON_PANNEAU).performScrollTo().performClick()
+        composeRule.attendreTag(TAG_PANNEAU_ACCESSIBLE)
+        composeRule.attendreTag(tagAttaque)
+        composeRule.onNodeWithTag(tagAttaque).performScrollTo().performClick()
         composeRule.attendreTexte("Confirmer l'attaque")
-        composeRule.onNodeWithText("Confirmer").performClick()
+        composeRule.onNodeWithTag("accessible_confirm_cancel").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TAG_PANNEAU_ACCESSIBLE).assertExists()
+        composeRule.onNodeWithTag(tagAttaque).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("accessible_confirm_ok").performScrollTo().performClick()
 
         // L'IA résout sa propre réaction, puis le coach s'arrête sur l'étape « tour adverse ».
         composeRule.attendreEtat {
@@ -171,14 +197,22 @@ class ParcoursFumeeTest {
         }
         composeRule.attendreTexte("Le tour adverse")
         composeRule.onNodeWithText("Tutoriel · étape 6/8").assertExists()
-        assertTrue(vm.battleState!!.units[uniteCiblee.id]!!.hp < pvAvant)
+        val etatApresAttaque = vm.battleState!!
+        assertTrue(
+            "cible=$cibleAttaque id=${uniteCiblee.id} pvAvant=$pvAvant " +
+                "unites=${etatApresAttaque.units.values.map { "${it.id}:${it.hp}/${it.maxHp}@${it.pos}" }}",
+            etatApresAttaque.units[uniteCiblee.id]!!.hp < pvAvant,
+        )
 
         // « Continuer » libère l'IA : son déplacement ouvre une fenêtre de réaction déterministe.
         composeRule.onNodeWithText("Continuer").performClick()
         composeRule.attendreTexte("Fenêtre de réaction")
+        composeRule.attendreTag("reaction_window")
         composeRule.onNodeWithText("Ne rien faire").assertExists()
-        composeRule.onAllNodesWithText("Tir de garde").assertCountEquals(3)
-        composeRule.onAllNodes(hasText("Tir de garde") and hasClickAction())[0].performClick()
+        composeRule.onNodeWithTag("reaction_option_0").assertTextContains("Tir de garde", substring = true)
+        composeRule.onNodeWithTag("reaction_option_1").assertExists()
+        composeRule.onNodeWithTag("reaction_option_2").assertExists()
+        composeRule.onNodeWithTag("reaction_option_0").performScrollTo().performClick()
 
         // La réaction est consommée (réserve 3 -> 2), l'IA termine son tour, le joueur rejoue.
         composeRule.attendreEtat {
@@ -249,16 +283,25 @@ class ParcoursFumeeTest {
             .filter { it.alive && it.side == Side.PLAYER && !it.activated }
             .minBy { it.id }
         val nomUnite = unite.displayName(vm.catalog)
-        composeRule.onNode(hasText(nomUnite) and hasClickAction()).performScrollTo().performClick()
+        val tagUnite = "accessible_unit_${unite.id}"
+        composeRule.onNodeWithTag(TAG_BOUTON_PANNEAU).performScrollTo().performClick()
+        composeRule.attendreTag(TAG_PANNEAU_ACCESSIBLE)
+        composeRule.onNodeWithText("Activer $nomUnite", substring = true).assertExists()
+        composeRule.attendreTag(tagUnite)
+        composeRule.onNodeWithTag(tagUnite).performScrollTo().performClick()
         composeRule.attendreEtat { vm.battleUi.selectedUnitId == unite.id && vm.highlights.reachable.isNotEmpty() }
-        composeRule.onNodeWithText("Sélectionnée").assertExists()
+        composeRule.onNodeWithTag("accessible_unit_${unite.id}").performScrollTo().assertIsSelected()
 
-        // Déplacement sur une case bleue, via la carte hexagonale.
+        // Déplacement vers la première destination accessible (panneau accessible #12).
         val positionAvant = unite.pos
-        val destination = composeRule.tapperHexeSur(vm, vm.highlights.reachable)
+        val destination = sortedForAccessibility(vm.highlights.reachable).first()
+        val tagDestination = "accessible_destination_${destination.q}_${destination.r}"
+        composeRule.attendreTag(tagDestination)
+        composeRule.onNodeWithTag(tagDestination).performScrollTo().performClick()
         composeRule.attendreEtat {
             vm.battleState?.units?.get(unite.id)?.pos == destination && !vm.aiThinking
         }
+        composeRule.onNodeWithTag(TAG_PANNEAU_ACCESSIBLE).assertDoesNotExist()
         assertEquals(destination, vm.battleState!!.units[unite.id]!!.pos)
         assertNotEquals(positionAvant, destination)
         composeRule.onNodeWithText("Unité active").assertExists()
@@ -282,6 +325,39 @@ class ParcoursFumeeTest {
         composeRule.onNodeWithText("Rejouer le tutoriel").assertExists()
         // Information de traçabilité (aucune assertion : dépend de la graine tirée par l'écran).
         println("Escarmouche QA : fenêtres de réaction déclinées = $fenetresDeReaction, difficulté = ${vm.skirmishConfig.difficulty}")
+    }
+
+    @Test
+    fun carte_tagguee_accepte_un_appui_geometrique_pour_le_deplacement() {
+        lancerApplication()
+        composeRule.onNodeWithText("Tutoriel interactif").performClick()
+        composeRule.attendreTexte("Tutoriel · étape 1/8")
+        composeRule.onNodeWithText("Continuer").performClick()
+        composeRule.attendreTexte("Activez une unité")
+
+        val legionnaire = vm.battleState!!.units.values
+            .first { it.alive && it.side == Side.PLAYER && it.archetypeId == "legionnaire" }
+        composeRule.onNodeWithTag("battle_unit_tile_${legionnaire.id}").performScrollTo().performClick()
+        composeRule.attendreEtat {
+            vm.battleUi.selectedUnitId == legionnaire.id &&
+                vm.tutorialCoach?.step == TutorialStep.MOVE &&
+                vm.highlights.reachable.isNotEmpty()
+        }
+
+        // La carte expose désormais un résumé sémantique (#12) et reste utilisable au toucher.
+        composeRule.attendreTag(TAG_CARTE)
+        val resume = composeRule.onNodeWithTag(TAG_CARTE).fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription].joinToString(" ")
+        assertTrue(resume.contains("Carte de bataille hexagonale."))
+        assertTrue(resume.contains("Panneau accessible"))
+
+        val destination = composeRule.tapperHexeSur(vm, vm.highlights.reachable)
+        composeRule.attendreEtat {
+            vm.battleState?.units?.get(legionnaire.id)?.pos == destination &&
+                vm.tutorialCoach?.step == TutorialStep.ATTACK
+        }
+        assertNotEquals(legionnaire.pos, destination)
+        composeRule.onNodeWithText("Attaquez une cible").assertExists()
     }
 
     /**
