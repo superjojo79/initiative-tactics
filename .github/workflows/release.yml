@@ -166,6 +166,8 @@ jobs:
       - name: Publier la release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
+          # Le job publish n'a pas de checkout : gh doit connaître explicitement le dépôt cible.
+          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail

@@ -41,7 +41,8 @@ jobs pour qu'aucun code compilé ne s'exécute avec des droits d'écriture :
    - crée la release avec `gh release create --verify-tag --prerelease` et des notes en français. Si
      la release existe déjà : un brouillon peut être complété (`gh release upload --clobber` puis
      `gh release edit --draft=false --prerelease`), mais une release **déjà publiée** n'est jamais
-     modifiée : le job s'arrête sans remplacer ses fichiers.
+     modifiée : le job s'arrête sans remplacer ses fichiers. Le job n'ayant pas de `checkout`,
+     l'étape fournit explicitement `GH_TOKEN` et `GH_REPO` à `gh` pour désigner le dépôt cible.
 
 Le job `publish` n'exécute ni compilation ni code du dépôt : il ne manipule que l'artefact et des
 outils de GitHub. L'environnement `release` n'autorise que les tags `v*` à y déployer (politique
