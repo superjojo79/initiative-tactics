@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +73,9 @@ fun SkirmishScreen(vm: AppViewModel) {
                         SelectableTile(
                             selected = config.playerFaction == faction,
                             onClick = { vm.setPlayerFaction(faction) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("skirmish_player_faction_${faction.name}"),
                             accent = factionPrimary(faction),
                             onClickLabel = "Choisir ${faction.label()} comme faction joueur",
                         ) {
@@ -108,7 +111,9 @@ fun SkirmishScreen(vm: AppViewModel) {
                         SelectableTile(
                             selected = config.enemyFaction == faction,
                             onClick = { vm.setEnemyFaction(faction) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("skirmish_enemy_faction_${faction.name}"),
                             accent = factionPrimary(faction),
                             onClickLabel = "Choisir ${faction.label()} comme faction adverse",
                         ) {
@@ -153,7 +158,9 @@ fun SkirmishScreen(vm: AppViewModel) {
                         SelectableTile(
                             selected = selected,
                             onClick = { vm.setDifficulty(difficulty) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("skirmish_difficulty_${difficulty.name}"),
                             accent = Palette.Warning,
                             onClickLabel = "Choisir la difficulté ${difficulty.label()}",
                         ) {

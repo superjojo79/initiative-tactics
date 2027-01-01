@@ -158,6 +158,7 @@ private fun CodexFilterChip(
         modifier = modifier,
         selected = selected,
         color = accent,
+        role = androidx.compose.ui.semantics.Role.RadioButton,
     )
 }
 

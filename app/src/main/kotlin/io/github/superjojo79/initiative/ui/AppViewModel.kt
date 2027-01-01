@@ -2,13 +2,11 @@ package io.github.superjojo79.initiative.ui
 
 import android.app.Application
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.superjojo79.initiative.engine.ai.AiDifficulty
@@ -46,11 +44,14 @@ import kotlinx.coroutines.withContext
  * thread principal, la boucle IA s'exécute sur [Dispatchers.Default] pendant que [aiThinking] désactive
  * les entrées. L'interface ne lit jamais directement la session : elle observe les instantanés exposés.
  */
-class AppViewModel(application: Application) : AndroidViewModel(application) {
+class AppViewModel @JvmOverloads constructor(
+    application: Application,
+    private val store: LocalStore = SharedPreferencesStore(
+        application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+    ),
+) : AndroidViewModel(application) {
 
     val catalog: Catalog = Catalogue.jeu
-    private val prefs: SharedPreferences =
-        application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     // Navigation
     var screen by mutableStateOf<AppScreen>(AppScreen.Home); private set
@@ -62,6 +63,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var selectedMissionIndex by mutableStateOf(0); private set
     var selectedRosterUnitId by mutableStateOf<Int?>(null); private set
     var campaignMessage by mutableStateOf<String?>(null); private set
+
+    /**
+     * Message visible signalant qu'une lecture ou une écriture de sauvegarde locale a échoué
+     * (`null` quand le stockage est sain). Le repli reste sûr : une campagne neuve est proposée en
+     * cas de sauvegarde illisible et l'état en mémoire reste jouable si l'écriture échoue.
+     */
+    var storageError by mutableStateOf<String?>(null); private set
 
     // Escarmouche
     var skirmishConfig by mutableStateOf(
@@ -121,28 +129,73 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
         selectedRosterUnitId = campaign.roster.firstOrNull()?.id
-        tutorialDone = runCatching { prefs.getBoolean(KEY_TUTORIAL_DONE, false) }.getOrDefault(false)
+        tutorialDone = readTutorialDone()
     }
 
     // ---------------------------------------------------------------------------------------------
     // Persistance
     // ---------------------------------------------------------------------------------------------
 
+    /**
+     * Lit la campagne persistée. Renvoie `null` sans lever d'exception si la lecture échoue ou si la
+     * sauvegarde est illisible/invalide ; [storageError] est alors renseigné pour l'utilisateur.
+     */
     private fun loadCampaign(): CampaignState? {
-        val json = runCatching { prefs.getString(KEY_CAMPAIGN, null) }.getOrNull() ?: return null
-        return runCatching { CampaignIo.decode(json) }.getOrNull()
+        val json = try {
+            store.get(KEY_CAMPAIGN)
+        } catch (e: Exception) {
+            storageError = MSG_LOAD_FAILED
+            return null
+        } ?: return null
+        val state = runCatching { CampaignIo.decode(json) }.getOrNull()
+        if (state == null) {
+            storageError = MSG_SAVE_INVALID
+            return null
+        }
+        return state
     }
 
-    private fun saveCampaign() {
-        val json = runCatching { CampaignIo.encode(campaign) }.getOrNull() ?: return
-        runCatching { prefs.edit().putString(KEY_CAMPAIGN, json).apply() }
+    /**
+     * Lit le drapeau du tutoriel au format booléen historique (`putBoolean`). Compatible avec les
+     * installations existantes : la clé n'est jamais relue comme une chaîne.
+     */
+    private fun readTutorialDone(): Boolean = try {
+        store.getBoolean(KEY_TUTORIAL_DONE) ?: false
+    } catch (e: Exception) {
+        storageError = MSG_LOAD_FAILED
+        false
+    }
+
+    /**
+     * Persiste la campagne courante. Renvoie `true` si l'écriture a été validée ; sinon
+     * [storageError] est renseigné et [hasSave] n'est pas modifié (l'état en mémoire reste jouable).
+     */
+    private fun saveCampaign(): Boolean {
+        val json = runCatching { CampaignIo.encode(campaign) }.getOrNull()
+        if (json == null) {
+            storageError = MSG_SAVE_FAILED
+            return false
+        }
+        val ok = runCatching { store.write(KEY_CAMPAIGN to json) }.getOrDefault(false)
+        if (!ok) {
+            storageError = MSG_SAVE_FAILED
+            return false
+        }
         hasSave = true
+        storageError = null
+        return true
     }
 
     /** Marque le tutoriel comme réussi et persiste le drapeau (sans toucher à la campagne). */
     private fun markTutorialDone() {
         tutorialDone = true
-        runCatching { prefs.edit { putBoolean(KEY_TUTORIAL_DONE, true) } }
+        val ok = runCatching { store.writeBoolean(KEY_TUTORIAL_DONE, true) }.getOrDefault(false)
+        if (!ok) storageError = MSG_SAVE_FAILED
+    }
+
+    /** Efface le message d'erreur de stockage après prise de connaissance par l'utilisateur. */
+    fun dismissStorageError() {
+        storageError = null
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1052,10 +1105,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         screen = AppScreen.Skirmish
     }
 
-    private companion object {
+    internal companion object {
         const val PREFS_NAME = "initiative_campaign"
         const val KEY_CAMPAIGN = "campaign_json_v1"
         const val KEY_TUTORIAL_DONE = "tutorial_done"
+        const val MSG_LOAD_FAILED =
+            "Lecture de la sauvegarde locale impossible : une nouvelle campagne est proposée."
+        const val MSG_SAVE_INVALID =
+            "Sauvegarde locale illisible ou invalide : une nouvelle campagne est proposée."
+        const val MSG_SAVE_FAILED =
+            "Écriture de la sauvegarde locale impossible : la progression récente n'est pas enregistrée."
         const val MAX_LOG_LINES = 300
         const val MAX_AI_STEPS = 2000
         const val MIN_ZOOM = 0.85f
