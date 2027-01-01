@@ -8,6 +8,7 @@ import io.github.superjojo79.initiative.engine.model.ConsoleEffect
 import io.github.superjojo79.initiative.engine.model.Explosive
 import io.github.superjojo79.initiative.engine.model.FeatureType
 import io.github.superjojo79.initiative.engine.model.GameEvent
+import io.github.superjojo79.initiative.engine.model.Generator
 import io.github.superjojo79.initiative.engine.model.ObjectiveDef
 import io.github.superjojo79.initiative.engine.model.RuleError
 import io.github.superjojo79.initiative.engine.model.Side
@@ -49,19 +50,27 @@ class RulesObjectivesTest {
     fun `avancement Survive et reprise depuis les objectifs completes`() {
         val objective = ObjectiveDef.Survive(2)
         val early = Fx.state(Fx.unit(1, Side.PLAYER, Fx.row(0)), round = 1, objectives = listOf(objective))
+        // Manche 1 en cours : aucune manche terminée, le compteur part de 0.
         val first = Rules.objectives(early).single()
-        assertThat(first.current).isEqualTo(1)
+        assertThat(first.current).isEqualTo(0)
         assertThat(first.target).isEqualTo(2)
         assertThat(first.done).isFalse()
+
+        // Manche 2 en cours : une seule manche terminée.
+        val mid = Rules.objectives(early.copy(round = 2)).single()
+        assertThat(mid.current).isEqualTo(1)
+        assertThat(mid.done).isFalse()
 
         val late = early.copy(round = 3)
         val second = Rules.objectives(late).single()
         assertThat(second.current).isEqualTo(2)
         assertThat(second.done).isTrue()
 
-        // Déjà marqué accompli : `done` reste vrai même si le calcul brut dirait non.
+        // Déjà marqué accompli : `done` reste vrai et le compteur affiche le maximum.
         val flagged = early.copy(completedObjectives = setOf("survive"))
-        assertThat(Rules.objectives(flagged).single().done).isTrue()
+        val flaggedProgress = Rules.objectives(flagged).single()
+        assertThat(flaggedProgress.done).isTrue()
+        assertThat(flaggedProgress.current).isEqualTo(2)
     }
 
     @Test
@@ -140,7 +149,11 @@ class RulesObjectivesTest {
             round = 1,
             objectives = listOf(objective),
         )
-        assertThat(Rules.objectives(early).single().let { it.current to it.done }).isEqualTo(1 to false)
+        // Manche 1 en cours : aucune manche terminée, le compteur part de 0.
+        assertThat(Rules.objectives(early).single().let { it.current to it.done }).isEqualTo(0 to false)
+        // Manche 2 en cours : une seule manche terminée.
+        assertThat(Rules.objectives(early.copy(round = 2)).single().let { it.current to it.done })
+            .isEqualTo(1 to false)
         val late = early.copy(round = 3)
         assertThat(Rules.objectives(late).single().let { it.current to it.done }).isEqualTo(2 to true)
         val destroyed = Fx.state(
@@ -149,6 +162,29 @@ class RulesObjectivesTest {
             objectives = listOf(objective),
         )
         assertThat(Rules.objectives(destroyed).single().let { it.current to it.done }).isEqualTo(0 to false)
+    }
+
+    @Test
+    fun `avancement ProtectFeature sur six manches - 0 sur 6 au depart puis 6 sur 6`() {
+        val objective = ObjectiveDef.ProtectFeature("relais", 6, Fx.loc("Protéger le générateur-relais 6 manches"))
+        val battlefield = Fx.field(
+            Fx.row(4) to Fx.tile(feature = Generator(1, tag = "relais", side = Side.PLAYER)),
+        )
+        val start = Fx.state(
+            Fx.unit(1, Side.PLAYER, Fx.row(0)),
+            battlefield = battlefield,
+            round = 1,
+            objectives = listOf(objective),
+        )
+        assertThat(Rules.objectives(start).single().let { Triple(it.current, it.target, it.done) })
+            .isEqualTo(Triple(0, 6, false))
+        // Manche 4 en cours : trois manches terminées.
+        assertThat(Rules.objectives(start.copy(round = 4)).single().let { Triple(it.current, it.target, it.done) })
+            .isEqualTo(Triple(3, 6, false))
+        // Six manches terminées : `round == 7`, objectif marqué accompli.
+        val won = start.copy(round = 7, completedObjectives = setOf("protect"))
+        assertThat(Rules.objectives(won).single().let { Triple(it.current, it.target, it.done) })
+            .isEqualTo(Triple(6, 6, true))
     }
 
     @Test
