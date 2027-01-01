@@ -164,6 +164,8 @@ private fun TutorialCard(onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
         accent = Palette.Gold,
         onClickLabel = "Lancer le tutoriel interactif",
+        role = androidx.compose.ui.semantics.Role.Button,
+        exposeSelected = false,
     ) {
         Text(
             text = "Tutoriel interactif",
