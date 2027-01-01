@@ -1,7 +1,9 @@
 package io.github.superjojo79.initiative.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -87,6 +90,27 @@ fun HomeScreen(vm: AppViewModel) {
                 color = Palette.Danger,
             )
         }
+        vm.resumeNotice?.let { message ->
+            Spacer(Modifier.height(12.dp))
+            MessageBanner(
+                text = message,
+                onDismiss = vm::dismissResumeNotice,
+                color = Palette.Warning,
+            )
+        }
+        vm.pendingResume?.let { resume ->
+            Spacer(Modifier.height(16.dp))
+            ResumeBattleCard(
+                title = resume.missionTitle,
+                detail = when {
+                    resume.battleFinished -> "Bataille terminée — résultat à valider"
+                    resume.awaitingReaction -> "Manche ${resume.round} — réaction attendue"
+                    else -> "Manche ${resume.round}"
+                },
+                onResume = vm::resumeCampaignBattle,
+                onDiscard = vm::discardPendingResume,
+            )
+        }
         Spacer(Modifier.height(28.dp))
 
         if (!vm.hasSave && !vm.tutorialDone) {
@@ -158,6 +182,65 @@ fun HomeScreen(vm: AppViewModel) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+/**
+ * Carte de reprise d'une bataille de campagne interrompue (#13) : propose de reprendre au tour exact
+ * (manche, éventuelle fenêtre de réaction) ou d'abandonner la bataille sans toucher à la campagne.
+ */
+@Composable
+private fun ResumeBattleCard(
+    title: String,
+    detail: String,
+    onResume: () -> Unit,
+    onDiscard: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Palette.SurfaceElevated,
+        border = BorderStroke(1.dp, Palette.Accent.copy(alpha = 0.55f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "Bataille en cours",
+                style = MaterialTheme.typography.labelMedium,
+                color = Palette.Accent,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Palette.TextPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            PrimaryButton(
+                text = "Reprendre la bataille",
+                onClick = onResume,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            SecondaryButton(
+                text = "Abandonner la bataille",
+                onClick = onDiscard,
+                modifier = Modifier.fillMaxWidth(),
+                accent = Palette.Danger,
+            )
+        }
     }
 }
 

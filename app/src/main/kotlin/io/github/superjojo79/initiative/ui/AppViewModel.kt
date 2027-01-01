@@ -12,9 +12,14 @@ import androidx.lifecycle.viewModelScope
 import io.github.superjojo79.initiative.engine.ai.AiDifficulty
 import io.github.superjojo79.initiative.engine.battle.BattleFactory
 import io.github.superjojo79.initiative.engine.battle.SkirmishConfig
+import io.github.superjojo79.initiative.engine.campaign.BattleCheckpoint
+import io.github.superjojo79.initiative.engine.campaign.BattleCheckpointIo
 import io.github.superjojo79.initiative.engine.campaign.CampaignIo
 import io.github.superjojo79.initiative.engine.campaign.CampaignRules
 import io.github.superjojo79.initiative.engine.campaign.CampaignState
+import io.github.superjojo79.initiative.engine.campaign.CheckpointDecode
+import io.github.superjojo79.initiative.engine.campaign.CheckpointResume
+import io.github.superjojo79.initiative.engine.campaign.RosterUnit
 import io.github.superjojo79.initiative.engine.catalog.Catalog
 import io.github.superjojo79.initiative.engine.catalog.Catalogue
 import io.github.superjojo79.initiative.engine.catalog.EquipSlot
@@ -31,10 +36,13 @@ import io.github.superjojo79.initiative.engine.model.ReactionOption
 import io.github.superjojo79.initiative.engine.model.Side
 import io.github.superjojo79.initiative.engine.rules.Rules
 import io.github.superjojo79.initiative.engine.session.BattleSession
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 /**
  * ViewModel unique de l'application : navigation, campagne persistée, configuration d'escarmouche et
@@ -43,12 +51,24 @@ import kotlinx.coroutines.withContext
  * Toutes les mutations de [BattleSession] sont sérialisées : les actions du joueur s'appliquent sur le
  * thread principal, la boucle IA s'exécute sur [Dispatchers.Default] pendant que [aiThinking] désactive
  * les entrées. L'interface ne lit jamais directement la session : elle observe les instantanés exposés.
+ *
+ * Une mission de campagne en cours est sauvegardée dans un checkpoint versionné (voir
+ * [BattleCheckpoint]) après chaque action : si le processus meurt, la bataille est proposée à la
+ * reprise au démarrage ([pendingResume]) et rejouée jusqu'au même état par le moteur déterministe.
+ *
+ * @param store stockage local clé/valeur (SharedPreferences en production, mémoire en test).
+ * @param battleScope portée des coroutines de bataille (`null` → `viewModelScope` ; injectable pour
+ *   les tests JVM sans `Dispatchers.Main`).
+ * @param aiDispatcher exécuteur de la boucle IA (`Dispatchers.Default` en production ; `Unconfined`
+ *   dans les tests synchrones).
  */
 class AppViewModel @JvmOverloads constructor(
     application: Application,
     private val store: LocalStore = SharedPreferencesStore(
         application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     ),
+    private val battleScope: CoroutineScope? = null,
+    private val aiDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AndroidViewModel(application) {
 
     val catalog: Catalog = Catalogue.jeu
@@ -70,6 +90,47 @@ class AppViewModel @JvmOverloads constructor(
      * cas de sauvegarde illisible et l'état en mémoire reste jouable si l'écriture échoue.
      */
     var storageError by mutableStateOf<String?>(null); private set
+
+    // Reprise de bataille de campagne
+    /**
+     * Bataille de campagne interrompue proposée à la reprise au démarrage (`null` si aucune).
+     * Tant que l'utilisateur n'a ni repris ni abandonné, la sauvegarde de campagne reste intacte.
+     */
+    var pendingResume by mutableStateOf<PendingBattleResume?>(null); private set
+
+    /**
+     * Message explicite quand une reprise est indisponible (checkpoint illisible, version inconnue,
+     * récompense déjà appliquée, bataille refusée au rejeu…).
+     */
+    var resumeNotice by mutableStateOf<String?>(null); private set
+
+    /** Session reconstruite à partir du checkpoint en attente, prête à être reprise. */
+    private var preparedResume: PreparedResume? = null
+
+    /** Tentative de mission courante (identifiant d'idempotence de la récompense). */
+    private var battleAttemptId: String? = null
+
+    /** Dernière tentative dont le résultat de mission a été appliqué et persisté. */
+    private var lastRewardedAttemptId: String? = null
+
+    /** `true` si le résultat de la mission courante a déjà été appliqué dans ce processus. */
+    private var missionRewardSettled = false
+
+    /** `true` quand la bataille de campagne courante est enregistrée par checkpoint. */
+    private var checkpointTracking = false
+
+    /** Escouade figée au lancement (ou reprise) de la mission, base de reconstruction initiale. */
+    private val checkpointUnits = mutableListOf<RosterUnit>()
+
+    /** Journal ordonné des actions appliquées depuis l'état initial (format checkpoint). */
+    private val checkpointActions = mutableListOf<String>()
+
+    /** Session et mission reconstruites à partir du checkpoint en attente. */
+    private class PreparedResume(
+        val checkpoint: BattleCheckpoint,
+        val session: BattleSession,
+        val mission: MissionDef,
+    )
 
     // Escarmouche
     var skirmishConfig by mutableStateOf(
@@ -130,6 +191,8 @@ class AppViewModel @JvmOverloads constructor(
         selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
         selectedRosterUnitId = campaign.roster.firstOrNull()?.id
         tutorialDone = readTutorialDone()
+        lastRewardedAttemptId = readLastRewardedAttempt()
+        loadBattleCheckpoint()
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -197,6 +260,147 @@ class AppViewModel @JvmOverloads constructor(
     fun dismissStorageError() {
         storageError = null
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // Checkpoints de bataille de campagne (#13)
+    // ---------------------------------------------------------------------------------------------
+
+    /** Lit la dernière tentative récompensée (idempotence des récompenses), `null` si absente. */
+    private fun readLastRewardedAttempt(): String? = try {
+        store.get(KEY_LAST_REWARDED_ATTEMPT)
+    } catch (e: Exception) {
+        storageError = MSG_LOAD_FAILED
+        null
+    }
+
+    /**
+     * Charge le checkpoint de bataille éventuel et prépare la reprise proposée à l'accueil.
+     * Un checkpoint inutilisable (illisible, version inconnue, action refusée au rejeu) n'est jamais
+     * silencieux : [resumeNotice] explique pourquoi la reprise est indisponible.
+     */
+    private fun loadBattleCheckpoint() {
+        val raw = try {
+            store.get(KEY_CHECKPOINT)
+        } catch (e: Exception) {
+            storageError = MSG_LOAD_FAILED
+            resumeNotice = MSG_RESUME_UNAVAILABLE
+            return
+        } ?: return
+        when (val decoded = BattleCheckpointIo.decode(raw)) {
+            is CheckpointDecode.Invalid -> {
+                resumeNotice = "${MSG_RESUME_UNAVAILABLE} (${decoded.reason})"
+                return
+            }
+            is CheckpointDecode.Valid -> {
+                val checkpoint = decoded.checkpoint
+                if (BattleCheckpointIo.isAlreadyRewarded(lastRewardedAttemptId, checkpoint.attemptId)) {
+                    // La récompense de cette tentative a déjà été appliquée (par exemple si le
+                    // processus est mort juste après la validation) : jamais de seconde application.
+                    clearStaleCheckpoint()
+                    resumeNotice = MSG_ALREADY_REWARDED
+                    return
+                }
+                when (val resumed = BattleCheckpointIo.resume(catalog, checkpoint)) {
+                    is CheckpointResume.Unavailable -> {
+                        resumeNotice = "${MSG_RESUME_UNAVAILABLE} (${resumed.reason})"
+                    }
+                    is CheckpointResume.Ready -> {
+                        val state = resumed.session.state
+                        preparedResume = PreparedResume(checkpoint, resumed.session, resumed.mission)
+                        pendingResume = PendingBattleResume(
+                            missionId = resumed.mission.id,
+                            missionTitle = resumed.mission.title.fr,
+                            round = state.round,
+                            awaitingReaction = state.pending?.side == Side.PLAYER,
+                            battleFinished = state.outcome != null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Reprend la bataille de campagne interrompue au tour exact où elle s'était arrêtée. */
+    fun resumeCampaignBattle() {
+        val prepared = preparedResume ?: return
+        preparedResume = null
+        pendingResume = null
+        resumeNotice = null
+        battleAttemptId = prepared.checkpoint.attemptId
+        checkpointUnits.clear()
+        checkpointUnits.addAll(prepared.checkpoint.units)
+        checkpointActions.clear()
+        checkpointActions.addAll(prepared.checkpoint.actions)
+        checkpointTracking = true
+        missionRewardSettled = false
+        beginBattle(BattleOrigin.CampaignMission(prepared.mission), prepared.session)
+        if (screen == AppScreen.Battle) {
+            battleNotice = "Bataille reprise : manche ${prepared.session.state.round}."
+        }
+    }
+
+    /** Abandonne la bataille de campagne en attente de reprise sans toucher à la campagne. */
+    fun discardPendingResume() {
+        preparedResume = null
+        pendingResume = null
+        checkpointTracking = false
+        battleAttemptId = null
+        removeCheckpoint()
+    }
+
+    /**
+     * Efface le message de reprise indisponible. Un checkpoint inutilisable est retiré du stockage
+     * pour ne plus être relu au prochain démarrage.
+     */
+    fun dismissResumeNotice() {
+        resumeNotice = null
+        if (pendingResume == null && preparedResume == null) removeCheckpoint()
+    }
+
+    /** Écrit le checkpoint courant (campagne uniquement) ; renvoie `true` si l'écriture a réussi. */
+    private fun persistCheckpoint(): Boolean {
+        if (!checkpointTracking) return false
+        val attemptId = battleAttemptId ?: return false
+        val origin = battleOrigin as? BattleOrigin.CampaignMission ?: return false
+        val checkpoint = BattleCheckpoint(
+            attemptId = attemptId,
+            missionId = origin.mission.id,
+            difficulty = AiDifficulty.VETERAN.name,
+            units = checkpointUnits.toList(),
+            actions = checkpointActions.toList(),
+        )
+        val json = runCatching { BattleCheckpointIo.encode(checkpoint) }.getOrNull()
+        val ok = json != null && runCatching { store.write(KEY_CHECKPOINT to json) }.getOrDefault(false)
+        if (!ok) {
+            // La bataille reste jouable ; chaque action retente l'écriture et signale l'échec.
+            storageError = MSG_SAVE_FAILED
+            battleNotice = MSG_CHECKPOINT_UNAVAILABLE
+            return false
+        }
+        if (pendingResume != null || preparedResume != null) {
+            pendingResume = null
+            preparedResume = null
+        }
+        if (storageError == MSG_SAVE_FAILED) storageError = null
+        return true
+    }
+
+    /** Ajoute [action] au journal de rejeu du checkpoint courant (sans écrire sur disque). */
+    private fun recordAction(action: Action) {
+        if (!checkpointTracking) return
+        checkpointActions += BattleCheckpointIo.encodeAction(action)
+    }
+
+    /** Supprime le checkpoint ; signale l'échec d'écriture éventuel. */
+    private fun removeCheckpoint() {
+        checkpointTracking = false
+        checkpointActions.clear()
+        val ok = runCatching { store.write(KEY_CHECKPOINT to null) }.getOrDefault(false)
+        if (!ok) storageError = MSG_SAVE_FAILED
+    }
+
+    /** Retire un checkpoint obsolète (tentative déjà récompensée). */
+    private fun clearStaleCheckpoint() = removeCheckpoint()
 
     // ---------------------------------------------------------------------------------------------
     // Navigation
@@ -297,7 +501,17 @@ class AppViewModel @JvmOverloads constructor(
         selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
         selectedRosterUnitId = campaign.roster.firstOrNull()?.id
         campaignMessage = "Nouvelle campagne initialisée."
+        // Une nouvelle campagne rend caduque toute bataille en attente de reprise.
+        preparedResume = null
+        pendingResume = null
+        resumeNotice = null
+        battleAttemptId = null
+        missionRewardSettled = false
+        checkpointTracking = false
+        checkpointActions.clear()
         saveCampaign()
+        val hadCheckpoint = runCatching { store.get(KEY_CHECKPOINT) != null }.getOrDefault(false)
+        if (hadCheckpoint) removeCheckpoint()
     }
 
     /** Ajoute ou retire une unité de l'escouade déployée (5 unités au maximum). */
@@ -385,7 +599,22 @@ class AppViewModel @JvmOverloads constructor(
             return
         }
         saveCampaign()
+        // Prépare le checkpoint de la nouvelle tentative : il remplace tout ancien checkpoint.
+        preparedResume = null
+        pendingResume = null
+        resumeNotice = null
+        battleAttemptId = UUID.randomUUID().toString()
+        checkpointUnits.clear()
+        checkpointUnits.addAll(squad)
+        checkpointActions.clear()
+        checkpointTracking = true
+        missionRewardSettled = false
         startBattle(BattleOrigin.CampaignMission(mission), initial, AiDifficulty.VETERAN)
+        if (screen == AppScreen.Battle) {
+            // Écrit le checkpoint initial. En cas d'échec, storageError et battleNotice le signalent
+            // et la bataille reste jouable (nouvel essai d'écriture à chaque action).
+            persistCheckpoint()
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -516,6 +745,11 @@ class AppViewModel @JvmOverloads constructor(
                 is BattleOrigin.CampaignMission -> {
                     campaignMessage = "Impossible de démarrer la bataille."
                     screen = AppScreen.Campaign
+                    if (checkpointTracking) {
+                        checkpointTracking = false
+                        battleAttemptId = null
+                        removeCheckpoint()
+                    }
                 }
                 is BattleOrigin.SkirmishBattle -> {
                     skirmishError = "Impossible de démarrer la bataille."
@@ -525,8 +759,20 @@ class AppViewModel @JvmOverloads constructor(
             }
             return
         }
+        beginBattle(origin, newSession)
+    }
+
+    /**
+     * Installe [newSession] comme bataille courante (démarrage ou reprise de checkpoint) et
+     * synchronise l'interface. Hors mission de campagne, aucun checkpoint n'est suivi.
+     */
+    private fun beginBattle(origin: BattleOrigin, newSession: BattleSession) {
+        if (origin !is BattleOrigin.CampaignMission) {
+            checkpointTracking = false
+        }
         session = newSession
         battleOrigin = origin
+        missionRewardSettled = false
         clearTutorialState()
         if (origin == BattleOrigin.Tutorial) {
             tutorialBattle = true
@@ -545,8 +791,8 @@ class AppViewModel @JvmOverloads constructor(
         mapZoom = 1f
         mapPanX = 0f
         mapPanY = 0f
-        battleState = initial
-        registerNames(initial)
+        battleState = newSession.state
+        registerNames(newSession.state)
         screen = AppScreen.Battle
         syncFromSession()
         if (newSession.state.outcome != null) {
@@ -615,13 +861,15 @@ class AppViewModel @JvmOverloads constructor(
         val hold = holdForBriefing && tutorialBattle && coach?.holdsEnemyBriefing() == true
         aiThinking = true
         val token = battleSerial
-        aiJob = viewModelScope.launch {
-            val outcome = withContext(Dispatchers.Default) { runAiSteps(s, hold) }
+        val scope = battleScope ?: viewModelScope
+        aiJob = scope.launch {
+            val outcome = withContext(aiDispatcher) { runAiSteps(s, hold) }
             if (token != battleSerial || session !== s) return@launch
             for (result in outcome.results) {
                 result.state?.let(::registerNames)
                 appendEvents(result.events, result.state ?: s.state)
             }
+            outcome.actions.forEach(::recordAction)
             // Sécurité : si l'IA n'a pas réussi à terminer son tour, on débloque sans jamais boucler.
             // Une pause volontaire pour le briefing du tutoriel n'est pas un blocage.
             if (!outcome.pausedForBriefing && s.state.outcome == null && s.isAiTurn()) {
@@ -634,6 +882,8 @@ class AppViewModel @JvmOverloads constructor(
                 finishBattle()
                 return@launch
             }
+            // Checkpoint après chaque salve d'actions : la reprise retombe sur ce tour exact.
+            persistCheckpoint()
             if (outcome.pausedForBriefing) {
                 val st = s.state
                 if (tutorialBattle && tutorialCoach?.shouldDeferAi(st) == true) {
@@ -648,16 +898,22 @@ class AppViewModel @JvmOverloads constructor(
     }
 
     /** Résultat d'une boucle IA exécutée hors du thread principal. */
-    private class AiRunOutcome(val results: List<ApplyResult>, val pausedForBriefing: Boolean)
+    private class AiRunOutcome(
+        val results: List<ApplyResult>,
+        val actions: List<Action>,
+        val pausedForBriefing: Boolean,
+    )
 
     /**
      * Enchaîne les décisions de l'IA comme `BattleSession.runAi`, mais s'arrête avant le tour
      * d'activation adverse lorsque [pauseAtEnemyTurn] est vrai (le tutoriel présente d'abord l'étape
      * « tour adverse »). Une décision adverse en attente (réaction de l'IA à une action du joueur)
-     * est toujours résolue avant la pause.
+     * est toujours résolue avant la pause. Renvoie aussi les actions effectivement appliquées pour
+     * le journal de rejeu du checkpoint (les actions refusées ne sont pas enregistrées).
      */
     private fun runAiSteps(s: BattleSession, pauseAtEnemyTurn: Boolean): AiRunOutcome {
         val results = mutableListOf<ApplyResult>()
+        val actions = mutableListOf<Action>()
         var paused = false
         try {
             var guard = 0
@@ -667,15 +923,16 @@ class AppViewModel @JvmOverloads constructor(
                     paused = true
                     break
                 }
-                val step = s.stepAi() ?: break
-                results += step
-                if (!step.ok) break
+                val step = s.stepAiWithAction() ?: break
+                results += step.result
+                if (!step.result.ok) break
+                actions += step.action
                 guard++
             }
         } catch (e: Exception) {
             // Les décisions déjà appliquées restent valides : on conserve leurs événements.
         }
-        return AiRunOutcome(results, paused)
+        return AiRunOutcome(results, actions, paused)
     }
 
     /** Tentatives bornées pour débloquer une tour d'IA anormalement bloqué. */
@@ -695,6 +952,7 @@ class AppViewModel @JvmOverloads constructor(
             res.state?.let(::registerNames)
             appendEvents(res.events, res.state ?: s.state)
             if (!res.ok) break
+            recordAction(action)
             guard++
         }
     }
@@ -909,6 +1167,8 @@ class AppViewModel @JvmOverloads constructor(
         battleNotice = null
         result.state?.let(::registerNames)
         appendEvents(result.events, result.state ?: before)
+        // Journal de rejeu : l'action du joueur est enregistrée avant toute décision IA.
+        recordAction(action)
         val st = s.state
         battleUi = resetUiAfterAction(battleUi, st)
         syncFromSession()
@@ -916,6 +1176,8 @@ class AppViewModel @JvmOverloads constructor(
             finishBattle()
             return
         }
+        // Checkpoint immédiat : une mort du processus pendant la réflexion de l'IA reprend ici.
+        persistCheckpoint()
         // Tutoriel : l'IA attend que le joueur ait lu l'étape « tour adverse » avant d'agir.
         if (tutorialBattle && tutorialCoach?.shouldDeferAi(st) == true) {
             aiStartDeferred = true
@@ -1000,14 +1262,56 @@ class AppViewModel @JvmOverloads constructor(
         aiThinking = false
         battleNotice = null
         clearTutorialState()
+        // Abandonner une mission de campagne invalide sa reprise (aucune récompense appliquée).
+        val wasCampaign = origin is BattleOrigin.CampaignMission
+        preparedResume = null
+        pendingResume = null
+        battleAttemptId = null
+        missionRewardSettled = false
+        if (wasCampaign) {
+            removeCheckpoint()
+        } else {
+            checkpointTracking = false
+            checkpointActions.clear()
+        }
         when (origin) {
             is BattleOrigin.CampaignMission -> openCampaign()
             is BattleOrigin.SkirmishBattle, BattleOrigin.Tutorial, null -> screen = AppScreen.Home
         }
     }
 
+    /**
+     * Enregistre la campagne et solde la tentative de façon atomique : campagne mise à jour,
+     * checkpoint effacé et identifiant de tentative récompensée écrit ensemble. Ainsi un processus
+     * tué juste après la validation ne peut ni rejouer la récompense ni reproposer la bataille.
+     */
+    private fun commitMissionResult(attemptId: String?): Boolean {
+        val json = runCatching { CampaignIo.encode(campaign) }.getOrNull()
+        if (json == null) {
+            storageError = MSG_SAVE_FAILED
+            return false
+        }
+        val entries: Array<Pair<String, String?>> = if (attemptId != null) {
+            arrayOf(
+                KEY_CAMPAIGN to json,
+                KEY_CHECKPOINT to null,
+                KEY_LAST_REWARDED_ATTEMPT to attemptId,
+            )
+        } else {
+            arrayOf(KEY_CAMPAIGN to json, KEY_CHECKPOINT to null)
+        }
+        val ok = runCatching { store.write(*entries) }.getOrDefault(false)
+        if (!ok) {
+            storageError = MSG_SAVE_FAILED
+            return false
+        }
+        hasSave = true
+        if (storageError == MSG_SAVE_FAILED) storageError = null
+        return true
+    }
+
     /** Calcule le résultat (butin, XP, sauvegarde) et bascule sur l'écran de résultat. */
-    private fun finishBattle() {
+    internal fun finishBattle() {
         val s = session ?: return
         val st = s.state
         val outcome = st.outcome ?: return
@@ -1041,31 +1345,54 @@ class AppViewModel @JvmOverloads constructor(
             if (victory) markTutorialDone()
         }
         if (origin is BattleOrigin.CampaignMission) {
-            val result = runCatching {
-                CampaignRules.applyMissionResult(catalog, campaign, origin.mission, st)
-            }.getOrNull()
-            if (result != null) {
-                campaign = result.state
-                saveCampaign()
-                val rosterById = campaign.roster.associateBy { it.id }
-                val xp = result.xpGains.map { gain ->
-                    val member = rosterById[gain.unitId]
-                    XpDisplay(
-                        unitId = gain.unitId,
-                        name = member?.displayName(catalog) ?: "Unité #${gain.unitId}",
-                        xp = gain.xp,
-                        newLevel = gain.newLevel,
-                        leveledUp = gain.leveledUp,
-                    )
-                }
-                summary = summary.copy(
-                    credits = result.creditsGained,
-                    alloys = result.alloysGained,
-                    cores = result.coresGained,
-                    xpGains = xp,
-                )
+            val attemptId = battleAttemptId
+            val alreadyRewarded = missionRewardSettled ||
+                BattleCheckpointIo.isAlreadyRewarded(lastRewardedAttemptId, attemptId)
+            if (alreadyRewarded) {
+                // Idempotence : le résultat de cette tentative a déjà été appliqué (double appel
+                // ou rejeu d'une tentative soldée). On ne touche ni à la campagne ni au stockage.
+                if (resultSummary != null) return
+                summary = summary.copy(note = MSG_ALREADY_REWARDED)
+                checkpointTracking = false
+                checkpointActions.clear()
             } else {
-                summary = summary.copy(note = "Résultat de mission non enregistré.")
+                val result = runCatching {
+                    CampaignRules.applyMissionResult(catalog, campaign, origin.mission, st)
+                }.getOrNull()
+                if (result != null) {
+                    campaign = result.state
+                    // Solde atomique : campagne + suppression du checkpoint + tentative récompensée.
+                    val committed = commitMissionResult(attemptId)
+                    if (attemptId != null) {
+                        missionRewardSettled = true
+                        if (committed) lastRewardedAttemptId = attemptId
+                    }
+                    val rosterById = campaign.roster.associateBy { it.id }
+                    val xp = result.xpGains.map { gain ->
+                        val member = rosterById[gain.unitId]
+                        XpDisplay(
+                            unitId = gain.unitId,
+                            name = member?.displayName(catalog) ?: "Unité #${gain.unitId}",
+                            xp = gain.xp,
+                            newLevel = gain.newLevel,
+                            leveledUp = gain.leveledUp,
+                        )
+                    }
+                    summary = summary.copy(
+                        credits = result.creditsGained,
+                        alloys = result.alloysGained,
+                        cores = result.coresGained,
+                        xpGains = xp,
+                        note = if (committed) null else "Résultat de mission non enregistré.",
+                    )
+                } else {
+                    summary = summary.copy(note = "Résultat de mission non enregistré.")
+                }
+                checkpointTracking = false
+                checkpointActions.clear()
+                battleAttemptId = null
+                preparedResume = null
+                pendingResume = null
             }
             selectedMissionIndex = campaign.missionIndex.coerceIn(0, lastMissionIndex())
             selectedRosterUnitId = campaign.roster.firstOrNull()?.id
@@ -1109,6 +1436,17 @@ class AppViewModel @JvmOverloads constructor(
         const val PREFS_NAME = "initiative_campaign"
         const val KEY_CAMPAIGN = "campaign_json_v1"
         const val KEY_TUTORIAL_DONE = "tutorial_done"
+
+        /** Checkpoint versionné de la bataille de campagne en cours (voir `BattleCheckpoint`). */
+        const val KEY_CHECKPOINT = "battle_checkpoint_v1"
+
+        /** Identifiant de la dernière tentative de mission dont la récompense a été appliquée. */
+        const val KEY_LAST_REWARDED_ATTEMPT = "last_rewarded_attempt"
+        const val MSG_RESUME_UNAVAILABLE = "Reprise de la bataille indisponible"
+        const val MSG_ALREADY_REWARDED =
+            "Récompense déjà appliquée pour cette bataille : la reprise n'est plus proposée."
+        const val MSG_CHECKPOINT_UNAVAILABLE =
+            "Sauvegarde de la bataille impossible : la reprise après fermeture n'est plus disponible."
         const val MSG_LOAD_FAILED =
             "Lecture de la sauvegarde locale impossible : une nouvelle campagne est proposée."
         const val MSG_SAVE_INVALID =
