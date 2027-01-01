@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,21 +34,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.superjojo79.initiative.engine.catalog.AbilityDef
+import io.github.superjojo79.initiative.engine.catalog.Catalog
 import io.github.superjojo79.initiative.engine.model.BattleState
 import io.github.superjojo79.initiative.engine.model.ObjectiveProgress
 import io.github.superjojo79.initiative.engine.model.PendingDecision
+import io.github.superjojo79.initiative.engine.model.ReactionOption
 import io.github.superjojo79.initiative.engine.model.Side
 import io.github.superjojo79.initiative.engine.model.StatusType
 import io.github.superjojo79.initiative.engine.model.UnitState
@@ -57,6 +69,8 @@ import io.github.superjojo79.initiative.ui.BattleUiState
 import io.github.superjojo79.initiative.ui.LogKind
 import io.github.superjojo79.initiative.ui.PendingConfirmation
 import io.github.superjojo79.initiative.ui.TutorialCoach
+import io.github.superjojo79.initiative.ui.accessibleChoiceCount
+import io.github.superjojo79.initiative.ui.components.AccessibleBattlePanel
 import io.github.superjojo79.initiative.ui.components.HexMapView
 import io.github.superjojo79.initiative.ui.components.InfoPill
 import io.github.superjojo79.initiative.ui.components.MapZoomControls
@@ -80,6 +94,13 @@ import io.github.superjojo79.initiative.ui.theme.statusColor
 @Composable
 fun BattleScreen(vm: AppViewModel) {
     val state = vm.battleState
+    var showAccessiblePanel by remember { mutableStateOf(false) }
+    val pending = state?.pending?.takeIf { it.side == Side.PLAYER && state.outcome == null }
+    LaunchedEffect(vm.battleSerial, state?.pending, state?.outcome, vm.aiThinking) {
+        if (state?.pending != null || state?.outcome != null || vm.aiThinking) {
+            showAccessiblePanel = false
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -141,13 +162,19 @@ fun BattleScreen(vm: AppViewModel) {
             }
         }
         if (state != null) {
-            BattleBottomPanel(vm, state)
+            BattleBottomPanel(
+                vm = vm,
+                state = state,
+                onOpenAccessiblePanel = { showAccessiblePanel = true },
+            )
         }
     }
 
-    val pending = state?.pending?.takeIf { it.side == Side.PLAYER && state.outcome == null }
     if (state != null && pending != null && !vm.aiThinking) {
         ReactionDialog(vm, state, pending)
+    }
+    if (state != null && showAccessiblePanel && pending == null && state.outcome == null && !vm.aiThinking) {
+        AccessibleBattlePanel(vm = vm, state = state, onDismiss = { showAccessiblePanel = false })
     }
     if (vm.showAbandonDialog) {
         AbandonDialog(vm)
@@ -189,6 +216,7 @@ private fun BattleTopBar(vm: AppViewModel, state: BattleState?) {
                 ToolbarTextButton(
                     text = "Journal",
                     onClick = vm::toggleLog,
+                    modifier = Modifier.testTag("battle_journal_toggle"),
                     selected = vm.battleUi.showLog,
                 )
                 ToolbarTextButton(
@@ -356,7 +384,11 @@ private fun logColor(kind: LogKind): Color = when (kind) {
 // -------------------------------------------------------------------------------------------------
 
 @Composable
-private fun BattleBottomPanel(vm: AppViewModel, state: BattleState) {
+private fun BattleBottomPanel(
+    vm: AppViewModel,
+    state: BattleState,
+    onOpenAccessiblePanel: () -> Unit,
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = Palette.Surface,
@@ -422,7 +454,14 @@ private fun BattleBottomPanel(vm: AppViewModel, state: BattleState) {
                     }
                 }
                 activeUnit != null && state.activeSide == Side.PLAYER -> {
-                    UnitActionPanel(vm, state, ui, activeUnit, isActive = true)
+                    UnitActionPanel(
+                        vm = vm,
+                        state = state,
+                        ui = ui,
+                        unit = activeUnit,
+                        isActive = true,
+                        onOpenAccessiblePanel = onOpenAccessiblePanel,
+                    )
                 }
                 activeUnit != null -> {
                     Text(
@@ -432,10 +471,17 @@ private fun BattleBottomPanel(vm: AppViewModel, state: BattleState) {
                     )
                 }
                 selectedUnit != null -> {
-                    UnitActionPanel(vm, state, ui, selectedUnit, isActive = false)
+                    UnitActionPanel(
+                        vm = vm,
+                        state = state,
+                        ui = ui,
+                        unit = selectedUnit,
+                        isActive = false,
+                        onOpenAccessiblePanel = onOpenAccessiblePanel,
+                    )
                 }
                 else -> {
-                    ChooseUnitPanel(vm, state)
+                    ChooseUnitPanel(vm, state, onOpenAccessiblePanel)
                 }
             }
         }
@@ -452,6 +498,10 @@ private fun ConfirmBlock(vm: AppViewModel, pending: PendingConfirmation) {
                 style = MaterialTheme.typography.titleMedium,
                 color = Palette.TextPrimary,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
             Spacer(Modifier.height(6.dp))
             val lines = previewLines(pending.preview, pending.targetName)
@@ -476,6 +526,10 @@ private fun ConfirmBlock(vm: AppViewModel, pending: PendingConfirmation) {
                 style = MaterialTheme.typography.titleMedium,
                 color = Palette.TextPrimary,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
             Spacer(Modifier.height(6.dp))
             Text(
@@ -501,12 +555,16 @@ private fun ConfirmBlock(vm: AppViewModel, pending: PendingConfirmation) {
         SecondaryButton(
             text = "Annuler",
             onClick = vm::onCancelPending,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("bottom_confirm_cancel"),
         )
         PrimaryButton(
             text = "Confirmer",
             onClick = vm::onConfirmPending,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("bottom_confirm_ok"),
         )
     }
 }
@@ -519,6 +577,7 @@ private fun UnitActionPanel(
     ui: BattleUiState,
     unit: UnitState,
     isActive: Boolean,
+    onOpenAccessiblePanel: () -> Unit,
 ) {
     val catalog = vm.catalog
     val archetype = catalog.archetypes[unit.archetypeId]
@@ -643,6 +702,18 @@ private fun UnitActionPanel(
         text = hint,
         style = MaterialTheme.typography.bodySmall,
         color = if (selectedAbilityId != null || ui.interactMode) Palette.HighlightAbility else Palette.TextSecondary,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+    Spacer(Modifier.height(8.dp))
+
+    val choiceCount = accessibleChoiceCount(state, ui, vm.highlights)
+    SecondaryButton(
+        text = if (choiceCount > 0) "Panneau accessible ($choiceCount choix)" else "Panneau accessible",
+        onClick = onOpenAccessiblePanel,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("open_accessible_panel"),
+        accent = Palette.Accent,
     )
     Spacer(Modifier.height(8.dp))
 
@@ -747,10 +818,10 @@ private fun AbilityButton(
         modifier = Modifier
             .widthIn(min = 128.dp, max = 200.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(
+            .selectable(
+                selected = selected,
                 enabled = enabled,
-                role = Role.Button,
-                onClickLabel = "Aptitude ${ability.name.fr}",
+                role = Role.RadioButton,
                 onClick = onClick,
             ),
         shape = RoundedCornerShape(12.dp),
@@ -798,12 +869,17 @@ private fun AbilityButton(
 
 /** Liste des unités encore activables pendant le tour du joueur. */
 @Composable
-private fun ChooseUnitPanel(vm: AppViewModel, state: BattleState) {
+private fun ChooseUnitPanel(
+    vm: AppViewModel,
+    state: BattleState,
+    onOpenAccessiblePanel: () -> Unit,
+) {
     Text(
         text = "Choisissez une unité à activer",
         style = MaterialTheme.typography.titleMedium,
         color = Palette.TextPrimary,
         fontWeight = FontWeight.Bold,
+        modifier = Modifier.semantics { heading() },
     )
     Spacer(Modifier.height(8.dp))
     val ids = vm.highlights.activatableUnitIds
@@ -815,6 +891,15 @@ private fun ChooseUnitPanel(vm: AppViewModel, state: BattleState) {
         )
         return
     }
+    SecondaryButton(
+        text = "Panneau accessible",
+        onClick = onOpenAccessiblePanel,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("open_accessible_panel"),
+        accent = Palette.Accent,
+    )
+    Spacer(Modifier.height(8.dp))
     // Grille fluide : les cartes passent à la ligne suivante et restent toutes accessibles au toucher.
     WrapRow(
         modifier = Modifier.fillMaxWidth(),
@@ -827,7 +912,9 @@ private fun ChooseUnitPanel(vm: AppViewModel, state: BattleState) {
             SelectableTile(
                 selected = selected,
                 onClick = { vm.selectUnit(id) },
-                modifier = Modifier.width(170.dp),
+                modifier = Modifier
+                    .width(170.dp)
+                    .testTag("battle_unit_tile_$id"),
                 accent = Palette.Gold,
                 onClickLabel = "Sélectionner ${unit.displayName(vm.catalog)}",
             ) {
@@ -882,9 +969,6 @@ private fun ChooseUnitPanel(vm: AppViewModel, state: BattleState) {
 
 @Composable
 private fun ReactionDialog(vm: AppViewModel, state: BattleState, pending: PendingDecision) {
-    val options = pending.options
-    val pool = state.reactionPoints(Side.PLAYER)
-    val cap = state.reactionCap(Side.PLAYER)
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(
@@ -899,121 +983,152 @@ private fun ReactionDialog(vm: AppViewModel, state: BattleState, pending: Pendin
                 .padding(16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 560.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = Palette.SurfaceElevated,
-                border = BorderStroke(2.dp, Palette.Gold),
+            ReactionWindowContent(
+                state = state,
+                pending = pending,
+                catalog = vm.catalog,
+                onChoose = vm::onReactionChosen,
+                onDecline = vm::onDeclineReaction,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** Contenu de la fenêtre de réaction, isolé du [Dialog] pour les tests de sémantique Compose. */
+@Composable
+internal fun ReactionWindowContent(
+    state: BattleState,
+    pending: PendingDecision,
+    catalog: Catalog,
+    onChoose: (ReactionOption) -> Unit,
+    onDecline: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val options = pending.options
+    val pool = state.reactionPoints(Side.PLAYER)
+    val cap = state.reactionCap(Side.PLAYER)
+    Surface(
+        modifier = modifier
+            .heightIn(max = 560.dp)
+            .testTag("reaction_window")
+            .semantics { paneTitle = "Fenêtre de réaction" },
+        shape = RoundedCornerShape(20.dp),
+        color = Palette.SurfaceElevated,
+        border = BorderStroke(2.dp, Palette.Gold),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
+                Text(
+                    text = "Fenêtre de réaction",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Palette.Gold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Fenêtre de réaction",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Palette.Gold,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        InfoPill(text = "Réserve $pool/$cap", color = Palette.Accent)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = reactionWindowText(state, pending, vm.catalog),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Palette.TextPrimary,
-                    )
-                    Spacer(Modifier.height(12.dp))
+                        .weight(1f)
+                        .semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                )
+                InfoPill(text = "Réserve $pool/$cap", color = Palette.Accent)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = reactionWindowText(state, pending, catalog),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextPrimary,
+            )
+            Spacer(Modifier.height(12.dp))
 
-                    if (options.isEmpty()) {
-                        Text(
-                            text = "Aucune réaction disponible.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Palette.TextSecondary,
-                        )
-                    } else {
-                        options.forEach { option ->
-                            val enabled = option.cost <= pool
-                            val unitName = state.units[option.unitId]?.displayName(vm.catalog) ?: "Unité #${option.unitId}"
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable(
-                                        enabled = enabled,
-                                        role = Role.Button,
-                                        onClickLabel = "Réaction ${option.type.label()}",
-                                    ) { vm.onReactionChosen(option) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (enabled) Palette.Surface else Palette.Surface.copy(alpha = 0.5f),
-                                border = BorderStroke(1.dp, if (enabled) Palette.Gold.copy(alpha = 0.6f) else Palette.Border),
-                            ) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = option.type.label(),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (enabled) Palette.TextPrimary else Palette.TextMuted,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        InfoPill(
-                                            text = "${option.cost} pt${if (option.cost > 1) "s" else ""}",
-                                            color = if (enabled) Palette.Gold else Palette.Danger,
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = unitName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Palette.TextSecondary,
-                                    )
-                                    Text(
-                                        text = reactionOptionDetails(option),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Palette.TextSecondary,
-                                    )
-                                    if (!enabled) {
-                                        Text(
-                                            text = "Réserve insuffisante.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Palette.Danger,
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    OutlinedButton(
-                        onClick = vm::onDeclineReaction,
+            if (options.isEmpty()) {
+                Text(
+                    text = "Aucune réaction disponible.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Palette.TextSecondary,
+                )
+            } else {
+                options.forEachIndexed { index, option ->
+                    val enabled = option.cost <= pool
+                    val unitName = state.units[option.unitId]?.displayName(catalog) ?: "Unité #${option.unitId}"
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Palette.Border),
+                            .testTag("reaction_option_$index")
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                enabled = enabled,
+                                role = Role.Button,
+                                onClickLabel = "Réaction ${option.type.label()}",
+                            ) { onChoose(option) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (enabled) Palette.Surface else Palette.Surface.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, if (enabled) Palette.Gold.copy(alpha = 0.6f) else Palette.Border),
                     ) {
-                        Text(
-                            text = "Ne rien faire",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Palette.TextPrimary,
-                        )
+                        Column(Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = option.type.label(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (enabled) Palette.TextPrimary else Palette.TextMuted,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                InfoPill(
+                                    text = "${option.cost} pt${if (option.cost > 1) "s" else ""}",
+                                    color = if (enabled) Palette.Gold else Palette.Danger,
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = unitName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Palette.TextSecondary,
+                            )
+                            Text(
+                                text = reactionOptionDetails(option),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Palette.TextSecondary,
+                            )
+                            if (!enabled) {
+                                Text(
+                                    text = "Réserve insuffisante.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Palette.Danger,
+                                )
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
+            }
+
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(
+                onClick = onDecline,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("reaction_decline"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Palette.Border),
+            ) {
+                Text(
+                    text = "Ne rien faire",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Palette.TextPrimary,
+                )
             }
         }
     }
@@ -1041,7 +1156,8 @@ private fun TutorialCoachCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("tutorial_coach"),
         shape = RoundedCornerShape(14.dp),
         color = Palette.SurfaceElevated,
         border = BorderStroke(2.dp, Palette.Gold),
@@ -1083,12 +1199,17 @@ private fun TutorialCoachCard(
                 style = MaterialTheme.typography.titleSmall,
                 color = Palette.TextPrimary,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = coach.step.body,
                 style = MaterialTheme.typography.bodySmall,
                 color = Palette.TextSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             val hint = coach.step.actionHint
             if (hint != null) {

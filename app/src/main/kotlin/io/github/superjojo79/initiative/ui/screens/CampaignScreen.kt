@@ -98,6 +98,15 @@ fun CampaignScreen(vm: AppViewModel) {
             onSelect = { index -> vm.selectCampaignTab(CampaignTab.entries[index]) },
             modifier = Modifier.padding(horizontal = 16.dp),
         )
+        vm.storageError?.let { message ->
+            Spacer(Modifier.height(4.dp))
+            MessageBanner(
+                text = message,
+                onDismiss = vm::dismissStorageError,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = Palette.Danger,
+            )
+        }
         vm.campaignMessage?.let { message ->
             Spacer(Modifier.height(4.dp))
             MessageBanner(
@@ -724,6 +733,8 @@ private fun TalentTierBlock(
                         modifier = Modifier.fillMaxWidth(),
                         accent = Palette.Gold,
                         onClickLabel = "Choisir le talent ${option.name.fr}",
+                        role = androidx.compose.ui.semantics.Role.Button,
+                        exposeSelected = false,
                     ) {
                         Text(
                             text = option.name.fr,

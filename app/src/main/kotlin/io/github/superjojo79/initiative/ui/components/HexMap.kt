@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -62,6 +63,7 @@ import io.github.superjojo79.initiative.ui.BattleUiState
 import io.github.superjojo79.initiative.ui.HexLayout
 import io.github.superjojo79.initiative.ui.Pt
 import io.github.superjojo79.initiative.ui.UnitSilhouette
+import io.github.superjojo79.initiative.ui.battleMapSummary
 import io.github.superjojo79.initiative.ui.silhouetteOf
 import io.github.superjojo79.initiative.ui.theme.Palette
 import io.github.superjojo79.initiative.ui.theme.factionPrimary
@@ -98,6 +100,9 @@ fun HexMapView(vm: AppViewModel, state: BattleState, modifier: Modifier = Modifi
     val ui = vm.battleUi
     val highlights = vm.highlights
     val serial = vm.battleSerial
+    val mapSummary = remember(state, ui, highlights, vm.catalog) {
+        battleMapSummary(state, ui, highlights, vm.catalog)
+    }
 
     Canvas(
         modifier = modifier
@@ -105,8 +110,9 @@ fun HexMapView(vm: AppViewModel, state: BattleState, modifier: Modifier = Modifi
                 canvasSize = it
                 vm.onMapSizeChanged(it.width, it.height)
             }
+            .testTag("battle_map")
             .semantics {
-                contentDescription = "Carte de bataille hexagonale. Pincez pour zoomer, glissez pour déplacer la vue."
+                contentDescription = mapSummary
             }
             .pointerInput(canvasSize, bf.width, bf.height, serial) {
                 detectTransformGestures { centroid, pan, zoomChange, _ ->
