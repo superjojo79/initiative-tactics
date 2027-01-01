@@ -2,6 +2,13 @@ name: Release
 
 # Publie une release GitHub préliminaire à chaque tag vX.Y.Z : APK de debug signé par la clé de debug
 # Android (installable directement, adapté aux tests fermés), son empreinte SHA-256 et les notes de version.
+#
+# Le workflow est séparé en deux jobs :
+# - build (lecture seule) vérifie le tag et son appartenance à main, compile, teste et transmet l'APK
+#   vérifié comme artefact ;
+# - publish (environnement protégé release) ne compile aucun code, revérifie l'artefact, l'atteste et
+#   publie la release sans jamais remplacer les fichiers d'une release déjà publiée.
+# Politique de publication et de signature : docs/RELEASE.md.
 
 on:
   push:
@@ -15,20 +22,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: APK et release GitHub
+  build:
+    name: Construire et vérifier l'APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Environnement protégé : seuls les tags v* peuvent y déployer (politique définie côté dépôt).
-    environment: release
     permissions:
-      attestations: write
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Historique complet nécessaire pour vérifier l'appartenance du tag à main.
+          fetch-depth: 0
 
       - name: Vérifier que le tag correspond à versionName
         id: version
@@ -38,6 +46,22 @@ jobs:
           name="$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)"
           [ "$tag" = "$name" ] || { echo "::error::Le tag v$tag ne correspond pas à versionName ($name)"; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Vérifier que le commit du tag appartient à main
+        id: commit
+        run: |
+          set -euo pipefail
+          commit="$(git rev-parse HEAD)"
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::La branche main est introuvable dans le clone ; publication refusée."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::Le commit $commit du tag $GITHUB_REF_NAME n'appartient pas à main ; publication refusée."
+            exit 1
+          fi
+          echo "Le commit $commit du tag $GITHUB_REF_NAME appartient à main."
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Vérifier l'intégrité du wrapper Gradle
         uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
@@ -75,16 +99,74 @@ jobs:
           (cd dist && sha256sum "initiative-$VERSION.apk" > "initiative-$VERSION.apk.sha256")
           cat dist/*.sha256
 
+      # L'empreinte de l'artefact est enregistrée à l'envoi et contrôlée au téléchargement
+      # (download-artifact échoue par défaut en cas de divergence, digest-mismatch: error).
+      - name: Transmettre l'APK et son empreinte à la publication
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: initiative-release-apk
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Attester et publier la release GitHub
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Environnement protégé : seuls les tags v* peuvent y déployer (politique définie côté dépôt).
+    environment: release
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    steps:
+      - name: Télécharger l'artefact APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: initiative-release-apk
+          path: dist
+
+      # Double contrôle : le commit vérifié pendant la compilation est de nouveau confronté à main via l'API.
+      - name: Vérifier que le commit publié appartient à main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          set -euo pipefail
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$COMMIT" --jq '.status')"
+          case "$status" in
+            behind|identical) echo "Le commit $COMMIT appartient à main (statut : $status)." ;;
+            *) echo "::error::Le commit $COMMIT n'appartient pas à main (statut : $status) ; publication refusée."; exit 1 ;;
+          esac
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Revérifier l'empreinte SHA-256 et la signature de l'APK
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c "initiative-$VERSION.apk.sha256"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner="$(find "$sdk/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          [ -n "$apksigner" ] || { echo "::error::apksigner introuvable dans le SDK Android"; exit 1; }
+          "$apksigner" verify --verbose --print-certs "initiative-$VERSION.apk"
+
       # Attestation de provenance vérifiable : gh attestation verify initiative-X.Y.Z.apk --repo <dépôt>
       - name: Attester la provenance de l'APK
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/initiative-${{ steps.version.outputs.name }}.apk
+          subject-path: dist/initiative-${{ needs.build.outputs.version }}.apk
 
       - name: Publier la release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.name }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
           notes="$(printf '%s\n' \
@@ -92,6 +174,7 @@ jobs:
             "" \
             "APK Android (minSdk 26) signé avec la clé de debug Android : à installer pour tester le jeu." \
             "Le SHA-256 de l'APK est fourni dans le fichier .sha256 joint." \
+            "La clé de signature actuelle est éphémère : Android refuse la mise à jour en place depuis une version antérieure signée par une autre clé (désinstallation nécessaire, perte des données locales). Voir docs/RELEASE.md." \
             "" \
             "### Installation" \
             "1. Télécharger initiative-$VERSION.apk sur un appareil Android 8.0 ou plus récent." \
