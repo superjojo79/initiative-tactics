@@ -1,11 +1,15 @@
 package io.github.superjojo79.initiative.engine.rules
 
+import io.github.superjojo79.initiative.engine.battle.BattleFactory
+import io.github.superjojo79.initiative.engine.campaign.RosterUnit
+import io.github.superjojo79.initiative.engine.catalog.Catalogue
 import io.github.superjojo79.initiative.engine.model.Action
 import io.github.superjojo79.initiative.engine.model.ApplyResult
 import io.github.superjojo79.initiative.engine.model.BattleOutcome
 import io.github.superjojo79.initiative.engine.model.BattleState
 import io.github.superjojo79.initiative.engine.model.Beacon
 import io.github.superjojo79.initiative.engine.model.GameEvent
+import io.github.superjojo79.initiative.engine.model.Generator
 import io.github.superjojo79.initiative.engine.model.ObjectiveDef
 import io.github.superjojo79.initiative.engine.model.Side
 import io.github.superjojo79.initiative.engine.model.StatusType
@@ -24,7 +28,7 @@ class RulesRoundEndTest {
     private fun endRoundViaEndActivations(state: BattleState): ApplyResult {
         var current = state
         val collected = ArrayList<GameEvent>()
-        repeat(8) {
+        repeat(state.units.size + 2) {
             val side = current.activeSide
             val candidate = current.units.values
                 .filter { it.alive && it.side == side && !it.activated && it.id != current.activeUnitId }
@@ -300,24 +304,170 @@ class RulesRoundEndTest {
     }
 
     @Test
-    fun `ProtectFeature echoue si l element protege a ete detruit`() {
+    fun `ProtectFeature detruit - defaite prioritaire sur la survie accomplie`() {
+        // Fin de manche 1 (round == 2) : la balise protégée a disparu avant l'accomplissement.
         val state = Fx.state(
             Fx.unit(1, Side.PLAYER, Fx.row(0)),
             Fx.unit(2, Side.ENEMY, Fx.row(9), weapon = melee),
-            round = 1,
+            round = 2,
             objectives = listOf(
                 ObjectiveDef.Survive(1),
                 ObjectiveDef.ProtectFeature("balise", 1, Fx.loc("Protéger la balise")),
             ),
         )
-        val result = endRoundViaEndActivations(state)
-        val after = result.state!!
-        assertThat(after.round).isEqualTo(2)
-        assertThat(after.outcome).isNull()
+        val ctx = RuleContext(catalog, state)
+        Objectives.evaluate(ctx)
+        val after = ctx.state
+        // La perte de l'élément protégé avant l'accomplissement de l'objectif scelle la défaite,
+        // même si la survie est accomplie et que l'unité joueur est toujours en vie.
+        assertThat(after.units.values.any { it.alive && it.side == Side.PLAYER }).isTrue()
+        assertThat(after.outcome).isEqualTo(BattleOutcome.DEFEAT)
         assertThat(after.completedObjectives).contains("survive")
         assertThat(after.completedObjectives).doesNotContain("protect")
-        assertThat(result.events).contains(GameEvent.ObjectiveCompleted("survive"))
-        assertThat(result.events).noneMatch { it is GameEvent.ObjectiveCompleted && it.objectiveId == "protect" }
-        assertThat(result.events).noneMatch { it is GameEvent.GameEnded }
+        assertThat(ctx.events).contains(GameEvent.ObjectiveCompleted("survive"))
+        assertThat(ctx.events).contains(GameEvent.GameEnded(BattleOutcome.DEFEAT))
+        assertThat(ctx.events).noneMatch { it is GameEvent.ObjectiveCompleted && it.objectiveId == "protect" }
+        assertThat(ctx.events).noneMatch { it is GameEvent.GameEnded && it.outcome == BattleOutcome.VICTORY }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Mission 6 — générateur-relais protégé six manches
+    // ---------------------------------------------------------------------------------------------
+
+    /** Objectif réel de la mission 6 (`ProtectFeature("relais", 6)`). */
+    private fun mission6Objectives(): List<ObjectiveDef> {
+        val mission = Catalogue.jeu.mission("m06_balise") ?: error("mission 6 absente du catalogue")
+        assertThat(mission.objectives).containsExactly(
+            ObjectiveDef.ProtectFeature(
+                featureTag = "relais",
+                rounds = 6,
+                label = mission.objectives.single().label,
+            ),
+        )
+        return mission.objectives
+    }
+
+    /** État contrôlé portant l'objectif réel de la mission 6 et un générateur-relais côté joueur. */
+    private fun mission6State(
+        round: Int = 1,
+        relayHp: Int = 8,
+    ): BattleState = Fx.state(
+        Fx.unit(1, Side.PLAYER, Fx.row(0)),
+        Fx.unit(2, Side.ENEMY, Fx.row(9), weapon = melee),
+        battlefield = Fx.field(
+            Fx.row(4) to Fx.tile(feature = Generator(1, tag = "relais", side = Side.PLAYER, hp = relayHp, maxHp = 8)),
+        ),
+        round = round,
+        objectives = mission6Objectives(),
+    )
+
+    @Test
+    fun `mission 6 - compteur initial 0 sur 6 sur l etat de mission reel`() {
+        val mission = Catalogue.jeu.mission("m06_balise") ?: error("mission 6 absente du catalogue")
+        val roster = listOf("legionnaire", "sapeur", "eclaireur", "briseur").mapIndexed { index, archetypeId ->
+            RosterUnit(id = index, archetypeId = archetypeId)
+        }
+        val battle = BattleFactory.mission(Catalogue.jeu, roster, mission)
+        assertThat(battle.round).isEqualTo(1)
+        assertThat(battle.hexOfFeatureTag("relais")).isNotNull()
+        val progress = Rules.objectives(battle).single()
+        assertThat(progress.id).isEqualTo("protect")
+        assertThat(progress.current).isEqualTo(0)
+        assertThat(progress.target).isEqualTo(6)
+        assertThat(progress.done).isFalse()
+    }
+
+    @Test
+    fun `mission 6 - relais detruit avant la fin - defaite malgre des unites survivantes`() {
+        val state = mission6State().copy(activeSide = Side.ENEMY)
+        // L'ennemi se place au contact du relais et frappe assez fort pour le detruire en un tir.
+        val attacker = state.unit(2)!!.copy(
+            pos = Fx.row(5),
+            weapon = Fx.weapon(power = 8, minRange = 1, maxRange = 1),
+            activated = false,
+            pa = 0,
+        )
+        val ready = state.copy(
+            units = state.units + (attacker.id to attacker),
+            reactionPoints = emptyMap(),
+        )
+        val result = Rules.apply(ready, Action.Attack(attacker.id, Fx.row(4)), Catalogue.jeu)
+        assertThat(result.ok).isTrue()
+        val after = result.state!!
+        assertThat(after.hexOfFeatureTag("relais")).isNull()
+        assertThat(after.units.values.any { it.alive && it.side == Side.PLAYER }).isTrue()
+        assertThat(after.outcome).isEqualTo(BattleOutcome.DEFEAT)
+        assertThat(after.activeUnitId).isNull()
+        assertThat(after.completedObjectives).doesNotContain("protect")
+        assertThat(result.events).anyMatch { it is GameEvent.FeatureDestroyed && it.hex == Fx.row(4) }
+        assertThat(result.events).contains(GameEvent.GameEnded(BattleOutcome.DEFEAT))
+        assertThat(result.events).noneMatch { it is GameEvent.GameEnded && it.outcome == BattleOutcome.VICTORY }
+        val progress = Rules.objectives(after).single()
+        assertThat(progress.current).isEqualTo(0)
+        assertThat(progress.target).isEqualTo(6)
+        assertThat(progress.done).isFalse()
+    }
+
+    @Test
+    fun `mission 6 - relais detruit pendant la sixieme manche - defaite et non victoire`() {
+        val state = mission6State(round = 6).copy(activeSide = Side.ENEMY)
+        val attacker = state.unit(2)!!.copy(
+            pos = Fx.row(5),
+            weapon = Fx.weapon(power = 8, minRange = 1, maxRange = 1),
+            activated = false,
+            pa = 0,
+        )
+        val ready = state.copy(
+            units = state.units + (attacker.id to attacker),
+            reactionPoints = emptyMap(),
+        )
+        val result = Rules.apply(ready, Action.Attack(attacker.id, Fx.row(4)), Catalogue.jeu)
+        assertThat(result.ok).isTrue()
+        val after = result.state!!
+        assertThat(after.hexOfFeatureTag("relais")).isNull()
+        // Le relais tombe alors qu'il reste des unités joueur : la destruction prime sur la manche 6.
+        assertThat(after.units.values.any { it.alive && it.side == Side.PLAYER }).isTrue()
+        assertThat(after.outcome).isEqualTo(BattleOutcome.DEFEAT)
+        assertThat(result.events).contains(GameEvent.GameEnded(BattleOutcome.DEFEAT))
+        assertThat(result.events).noneMatch { it is GameEvent.GameEnded && it.outcome == BattleOutcome.VICTORY }
+    }
+
+    @Test
+    fun `mission 6 - victoire a la fin de la sixieme manche relais intact et compteur 6 sur 6`() {
+        var current = mission6State()
+        val events = ArrayList<GameEvent>()
+        assertThat(Rules.objectives(current).single().let { Triple(it.current, it.target, it.done) })
+            .isEqualTo(Triple(0, 6, false))
+
+        for (completed in 1..6) {
+            val result = endRoundViaEndActivations(current)
+            events.addAll(result.events)
+            current = result.state!!
+            assertThat(current.round).isEqualTo(completed + 1)
+            val progress = Rules.objectives(current).single()
+            if (completed < 6) {
+                assertThat(current.outcome).isNull()
+                assertThat(progress.current).isEqualTo(completed)
+                assertThat(progress.target).isEqualTo(6)
+                assertThat(progress.done).isFalse()
+            }
+        }
+
+        val after = current
+        assertThat(after.hexOfFeatureTag("relais")).isNotNull()
+        assertThat(after.round).isEqualTo(7)
+        assertThat(after.outcome).isEqualTo(BattleOutcome.VICTORY)
+        assertThat(after.completedObjectives).contains("protect")
+        val progress = Rules.objectives(after).single()
+        assertThat(progress.current).isEqualTo(6)
+        assertThat(progress.target).isEqualTo(6)
+        assertThat(progress.done).isTrue()
+        assertThat(events).contains(
+            GameEvent.ObjectiveCompleted("protect"),
+            GameEvent.GameEnded(BattleOutcome.VICTORY),
+        )
+        val objectiveIndex = events.indexOf(GameEvent.ObjectiveCompleted("protect"))
+        val endedIndex = events.indexOf(GameEvent.GameEnded(BattleOutcome.VICTORY))
+        assertThat(endedIndex).isGreaterThan(objectiveIndex)
     }
 }
