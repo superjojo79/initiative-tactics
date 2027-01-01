@@ -13,13 +13,16 @@ import io.github.superjojo79.initiative.engine.model.Side
  *
  * Choix d'interprétation :
  * - `Survive(n)` et `ProtectFeature(rounds = n)` sont accomplis quand la manche `n` est terminée
- *   (l'évaluation de fin de manche a lieu après l'incrément de `round`, soit `round > n`) ;
+ *   (l'évaluation de fin de manche a lieu après l'incrément de `round`, soit `round > n`) ; leur
+ *   compteur affiche les manches réellement terminées (`round - 1`, la manche en cours n'étant
+ *   jamais comptée) : 0/N au départ, N/N à la réussite ;
  * - `KillArchetype` compte les destructions d'unités portant le tag `"arch:<archetypeId>"` via des
  *   marqueurs `"killarch:<archetypeId>:<unitId>"` ajoutés à `completedObjectives` (en plus du
  *   marqueur contractuel `"killed:<unitId>"`), et exige qu'aucune unité vivante de l'archétype ne
  *   subsiste ;
- * - la défaite (aucune unité PLAYER vivante, ou perte de l'unité porteuse d'un tag exigé par un
- *   objectif) est prioritaire sur la victoire.
+ * - la défaite (aucune unité PLAYER vivante, perte de l'unité porteuse d'un tag exigé par un
+ *   objectif, ou disparition de l'élément protégé par un `ProtectFeature` non encore accompli) est
+ *   prioritaire sur la victoire.
  */
 internal object Objectives {
 
@@ -28,6 +31,13 @@ internal object Objectives {
 
     private fun killedArchetypeCount(state: BattleState, archetypeId: String): Int =
         state.completedObjectives.count { it.startsWith("killarch:$archetypeId:") }
+
+    /**
+     * Manches réellement terminées, plafonnées à [cap]. `round` vaut 1 pendant la première manche :
+     * la manche en cours n'est jamais comptée.
+     */
+    private fun completedRounds(state: BattleState, cap: Int): Int =
+        (state.round - 1).coerceIn(0, cap)
 
     /** Vrai si l'objectif est accompli dans l'état [state]. */
     fun isDone(state: BattleState, objective: ObjectiveDef): Boolean = when (objective) {
@@ -61,7 +71,7 @@ internal object Objectives {
                 target = 0
             }
             is ObjectiveDef.Survive -> {
-                current = state.round.coerceAtMost(objective.rounds)
+                current = if (done) objective.rounds else completedRounds(state, objective.rounds)
                 target = objective.rounds
             }
             is ObjectiveDef.ReachZone -> {
@@ -77,10 +87,10 @@ internal object Objectives {
                 target = 1
             }
             is ObjectiveDef.ProtectFeature -> {
-                current = if (featureWithTagExists(state, objective.featureTag)) {
-                    state.round.coerceAtMost(objective.rounds)
-                } else {
-                    0
+                current = when {
+                    done -> objective.rounds
+                    !featureWithTagExists(state, objective.featureTag) -> 0
+                    else -> completedRounds(state, objective.rounds)
                 }
                 target = objective.rounds
             }
@@ -115,8 +125,15 @@ internal object Objectives {
             objective is ObjectiveDef.ReachZone && objective.unitTag != null &&
                 !state.hasTag(objective.unitTag, Side.PLAYER)
         }
+        // Un élément protégé détruit avant l'accomplissement de l'objectif scelle la défaite,
+        // même si des unités du joueur survivent.
+        val featureLost = state.objectives.any { objective ->
+            objective is ObjectiveDef.ProtectFeature &&
+                objective.id !in state.completedObjectives &&
+                !featureWithTagExists(state, objective.featureTag)
+        }
         val allDone = state.objectives.isNotEmpty() && state.objectives.all { it.id in state.completedObjectives }
-        if (!anyPlayer || tagLost) {
+        if (!anyPlayer || tagLost || featureLost) {
             endGame(ctx, BattleOutcome.DEFEAT)
         } else if (allDone) {
             endGame(ctx, BattleOutcome.VICTORY)

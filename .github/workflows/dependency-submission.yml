@@ -1,0 +1,49 @@
+name: Graphe des dépendances
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Jeton en lecture seule par défaut ; seul le job ci-dessous demande l'écriture,
+# strictement nécessaire à l'API Dependency Submission.
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-submission-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-submission:
+    name: Soumettre le graphe Gradle résolu
+    # Contexte de confiance uniquement : jamais du code de pull request ou de fork
+    # avec un jeton en écriture, même si le workflow est lancé à la main sur une branche.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # soumission du snapshot via l'API Dependency Submission
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier l'intégrité du wrapper Gradle
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: ./.github/actions/android-sdk
+
+      # Résout les dépendances de tous les projets (:app et :engine, plugins et tests
+      # compris) puis soumet le snapshot à GitHub. --no-configuration-cache garantit
+      # la génération du graphe (aucun graphe si l'état provient du cache de configuration).
+      - name: Générer et soumettre le graphe de dépendances
+        uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          additional-arguments: --no-configuration-cache
+          dependency-graph: generate-and-submit
