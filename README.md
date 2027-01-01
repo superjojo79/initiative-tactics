@@ -113,8 +113,13 @@ L'APK de debug est produit dans `app/build/outputs/apk/debug/app-debug.apk`.
   publication des rapports et de l'APK en artefacts.
 - **CodeQL** (`.github/workflows/codeql.yml`) : analyse `java-kotlin` (compilation complète) et
   `actions`, requêtes `security-extended`, à chaque poussée, pull request et chaque lundi.
-- **Release** (`.github/workflows/release.yml`) : chaque tag `vX.Y.Z` publié produit une release
-  GitHub préliminaire avec l'APK installable et son empreinte SHA-256.
+- **Release** (`.github/workflows/release.yml`) : chaque tag `vX.Y.Z` publié déclenche deux jobs
+  séparés. `build` (lecture seule) vérifie que le tag correspond à `versionName` et que son commit
+  appartient à `main`, construit et teste l'APK, puis le transmet comme artefact vérifié. `publish`
+  (environnement `release`, droits d'écriture minimaux) revérifie l'empreinte SHA-256 et la
+  signature, atteste la provenance et publie la release GitHub préliminaire sans jamais remplacer
+  les fichiers d'une release déjà publiée. Politique d'immuabilité, de signature et de mise à
+  niveau : [docs/RELEASE.md](docs/RELEASE.md).
 - **Revue des dépendances** : ajoutée à la CI sur chaque pull request (blocage au niveau haute sévérité).
 - **Scorecard** (`.github/workflows/scorecard.yml`) : analyse hebdomadaire de la posture de sécurité
   (OpenSSF Scorecard) publiée dans l'onglet Sécurité.

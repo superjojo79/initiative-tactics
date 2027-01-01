@@ -230,16 +230,21 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
 - **Ruptures d'écosystème** — Gradle 9 / AGP 9 / Compose BOM récentes imposent de suivre les notes de
   version à chaque montée. *Parade* : le build CI (ubuntu-latest, JDK 25 Temurin, SDK Android 37) est la
   référence et doit rester vert avant tout tag ; le workflow de release vérifie que le tag correspond
-  exactement à `versionName`.
+  exactement à `versionName` et que son commit appartient à `main` avant de construire l'APK, puis de
+  le publier dans un job séparé sans droits d'écriture pendant la compilation.
 - **Incrément de version manuel** — `versionName` et `versionCode` sont édités à la main dans
   `app/build.gradle.kts` ; un oubli fait échouer le workflow de release (garde-fou) ou publie une
   préversion mal numérotée. *Parade* : garde-fou du tag, puis contrôle de la préversion publiée (nom,
   APK, empreinte SHA-256, installation de l'APK).
 - **APK signé avec la clé de debug** — adapté aux tests fermés et aux préversions GitHub, mais pas
-  publiable sur le Play Store ; l'empreinte de signature de la CI diffère de celle d'un poste de
-  développement (désinstallation nécessaire pour installer un APK local par-dessus celui de la CI).
-  *Parade* : prévoir une clé de release dédiée, un App Bundle et la signature Play avant toute
-  diffusion publique.
+  publiable sur le Play Store ; la clé de debug est éphémère et propre à chaque exécution du runner
+  CI. Les préversions publiques `v0.1.0` et `v0.2.0` ont donc des certificats distincts (schéma v2
+  uniquement) avec le même `applicationId` et des `versionCode` 1 puis 2 : Android refuse la mise à
+  jour en place et la désinstallation efface la campagne locale. L'empreinte de signature de la CI
+  diffère aussi de celle d'un poste de développement. *Parade* : clé de release/test dédiée stockée
+  dans les secrets GitHub, signant release et `debug-canary`, test de mise à niveau entre deux APK
+  successifs avant toute diffusion, puis App Bundle et signature Play pour une release de production.
+  Voir [RELEASE.md](RELEASE.md).
 - **R8 et réduction de ressources désactivés** (`isMinifyEnabled = false`) — APK d'environ 14 Mo, sans
   obfuscation. Acceptable pour une préversion ; *parade* : activer R8 avec les règles de conservation
   `kotlinx.serialization` avant une vraie release.
