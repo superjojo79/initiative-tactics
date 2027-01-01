@@ -184,12 +184,64 @@ générée par graine. Quatre unités standard par camp, équipement de base. Au
 
 ## 7. IA
 
-- **Recrue** : évaluation gloutonne bruitée, réactions simplifiées.
-- **Vétéran** : évaluation 1 pli (dégâts, éliminations, sécurité, couvert, objectifs, poussée vers l'objectif,
-  ressources de réaction), choix des réactions par valeur.
-- **Élite** : 1 pli élargi + regard sur la meilleure réaction adverse probable et la synergie d'escouade.
-Toutes les IA raisonnent sur des états simulés par `Rules.apply` : aucune heuristique ne peut produire
-d'action illégale, l'appelant retombe sur une action sûre en cas de rejet.
+Les trois niveaux sont **déterministes** (aucun tirage aléatoire, aucun recours à l'horloge) et ne
+modifient jamais l'état : ils choisissent une action ou une réaction légale que l'appelant applique via
+`Rules.apply`. Aucun niveau ne simule d'état avec `Rules.apply`, ne construit d'arbre de jeu ni
+n'évalue d'états futurs : la décision repose sur des heuristiques calculées à partir de l'état courant et
+des listes de coups légaux fournies par `Rules`.
+
+- **Recrue** : évaluation gloutonne simple. Chaque unité activable (la première par identifiant) attaque
+  d'abord la cible à portée la plus proche, se soigne avec `NANITE_REPAIR` une fois sur deux selon
+  `(manche + id)` ou si l'unité est elle-même la plus blessée, utilise une aptitude offensive par
+  intermittence, interagit avec un élément adjacent, puis se déplace vers l'ennemi le plus proche en
+  évitant le plasma. Elle ne pondère ni les objectifs de mission, ni le couvert, ni la hauteur, ni le
+  danger, et ne choisit ses réactions que face à une attaque entrante estimée létale (esquive,
+  brouillage ou bouclier d'urgence au coût le plus faible permettant de survivre ; jamais de riposte,
+  de tir de garde ou d'embuscade).
+- **Vétéran et Élite** : même moteur (`TacticalBrain`), notation gloutonne des actions légales
+  candidates (attaques, aptitudes, interactions, déplacements) et des réactions. Les attaques sont
+  notées avec une estimation des **dégâts bruts avant réaction adverse** (`AiSupport.estimatedDamageAt`,
+  + couvert, hauteur, marque, suppression, armure et perforation), complétée par des bonus de
+  élimination, de cible blessée, de menace, de statut, de valeur de structure ou d'explosif. Les
+  déplacements valorisent la position : couvert, hauteur, distance à l'ennemi, potentiel d'attaque futur,
+  danger estimé des ennemis et pénalité plasma. Une heuristique de position dominante (`stagingTarget`)
+  pousse aussi l'unité à gagner une hauteur utile lorsque ses tirs sont absorbés par la régénération de
+  bouclier adverse.
+- **Réactions (Vétéran et Élite)** : les options entrantes (`DODGE`, `JAMMING`,
+  `EMERGENCY_SHIELD`, `RIPOSTE`) sont notées à partir de `AiSupport.estimateIncoming` (dégâts,
+  réduction ou bouclier, pertes de PV/bouclier évitées, bonus pour éviter une élimination, valeur de la
+  riposte), diminuées d'un coût de réserve ; une réaction conservatrice est ignorée si les dégâts non
+  létaux restent couverts par le bouclier et sa régénération. Après un déplacement, seuls `OVERWATCH` et
+  `AMBUSH` sont évalués, sur les dégâts bruts estimés de la cible déplacée. Ces choix ne simulent pas la
+  réaction adverse future et ne prévoient pas la meilleure réponse de l'adversaire.
+- **Objectifs** : Vétéran et Élite construisent un focus partiel à partir de `state.objectives`
+  (`ReachZone` avec tag éventuel, `HackConsole`, `DestroyFeature`, `ProtectFeature`, `KillArchetype`,
+  `Survive`) pour valoriser les positions, les interactions, les attaques de structure et les
+  éliminations. Côté `ENEMY`, seuls `DestroyFeature` et la destruction d'un élément protégé
+  (`ProtectFeature` vu comme cible à détruire) sont pris en compte ; `EliminateAll` reste implicite et
+  les objectifs `ReachZone`, `HackConsole` et `KillArchetype` ne guident que le camp `PLAYER`. Recrue ne
+  traite pas ces objectifs de mission explicitement.
+- **Différences Vétéran / Élite** : l'Élite renforce les poids de dégâts, couvert, hauteur, danger,
+  objectif et le ciblage des cibles blessées ou à valeur tactique (`targetPriority`), estime le danger à
+  la portée de tir **plus le déplacement** ennemi, privilégie les cibles prioritaires dans ses attaques
+  et réactions, et applique une économie de réserve de réactions plus stricte (pénalité renforcée quand
+  la réserve se vide, remise quand il ne reste plus d'ennemi à activer). Il s'agit de réglages
+  heuristiques et de portée de menace, pas d'une recherche multi-coups ni d'une coordination d'escouade
+  planifiée.
+- **Légalité et repli** : les actions candidates proviennent des fonctions de légalité en lecture seule de
+  `Rules` (`attackTargets`, `abilityTargets`, `interactTargets`, `movementRange`, `paAvailable`, etc.) ;
+  les égalités sont départagées par un ordre déterministe (identifiants, puis hexagones triés par `r` puis
+  `q`). L'IA ne produit donc pas d'action illégale en pratique, mais la validation finale appartient à
+  l'appelant : `BattleSession` applique `Rules.apply`, retombe sur `EndActivation` en cas de rejet et
+  borne les enchaînements par `MAX_AI_STEPS` (2000). En duel verrouillé où les deux camps peuvent annuler
+  indéfiniment les tirs, un départage déterministe étroit fait renoncer l'unité de plus grand identifiant
+  à une réaction létale.
+- **Limites connues** : heuristiques locales sans horizon au-delà de l'action courante, dégâts des
+  attaques bruts avant réaction adverse, couverture partielle des objectifs côté ennemi, absence de
+  planification d'escouade et de données de parties humaines. Certaines parties peuvent dépasser 30
+  manches ou ne pas se terminer sur les objectifs de protection. Le benchmark dédié
+  `:engine:aiBenchmark` et ses résultats sont décrits dans [IA-MESURE.md](IA-MESURE.md) ; il ne modifie
+  pas l'équilibrage.
 
 ## 8. Interface (Android, Jetpack Compose)
 
@@ -276,9 +328,13 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
   `computeHighlights` évalue portées et chemins à chaque changement d'état. Risque de latence sur un
   appareil d'entrée de gamme (minSdk 26). *Parade* : mesure sur appareil réel bas de gamme, mise en
   cache par état si nécessaire.
-- **IA** — trois niveaux fondés sur l'évaluation d'états simulés par `Rules.apply` : aucune heuristique
-  ne peut produire d'action illégale, l'appelant retombe sur une action sûre en cas de rejet. Risque
-  résiduel de tours longs sur cartes chargées ou de choix sous-optimaux ; garde-fou `MAX_AI_STEPS`.
+- **IA** — trois niveaux déterministes fondés sur des heuristiques gloutonnes (Recrue simple ;
+  Vétéran/Élite par notation d'actions et de réactions), sans simulation d'états par `Rules.apply` ni
+  arbre de jeu. La légalité passe par les listes de `Rules` et la validation de l'appelant, qui retombe
+  sur `EndActivation` en cas de rejet. Risque résiduel de choix sous-optimaux, d'attaques évaluées avant
+  réaction adverse et de parties non terminées sur certains objectifs ; garde-fou `MAX_AI_STEPS` dans
+  `BattleSession`. Le benchmark séparé `:engine:aiBenchmark` (voir `docs/IA-MESURE.md`) mesure les trois
+  niveaux sans allonger `:engine:test`.
 - **Déterminisme des cartes** — escarmouches et campagne reposent sur des graines ; toute modification
   de la génération change les cartes existantes. *Parade* : ne changer la génération qu'en
   incrémentant la version de format/graine et documenter l'impact.
@@ -289,7 +345,8 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
   6 talents par archétype hors unité invoquée, 3 paliers d'équipement par emplacement). Les
   combinaisons talents + équipement + réactions peuvent produire des pics de puissance. *Parade* :
   ajuster uniquement par le catalogue, couvrir les interactions par les tests du moteur, faire jouer
-  les trois niveaux d'IA.
+  les trois niveaux d'IA et compléter le benchmark IA (`docs/IA-MESURE.md`) par des parties humaines
+  avant toute retouche d'équilibrage.
 - **Tutoriel couplé à la première mission** — les repères du coach (cases de déplacement utiles,
   cibles à portée) dépendent de « Avant-poste silencieux », du trio Légionnaire / Sapeur / Éclaireur et
   de l'IA Recrue ; `TutorialHighlightsTest` fige les ensembles exacts. Toute retouche du catalogue, de
