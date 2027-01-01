@@ -258,14 +258,17 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
   de changement incompatible (renommage ou suppression de champs, changement d'identifiants
   d'archétypes ou d'équipement). *Parade* : toute évolution du schéma `CampaignState` passe par une
   migration versionnée et des tests de `CampaignIo`.
-- **Sauvegarde illisible ignorée en silence** — `loadCampaign()` retourne `null` si le décodage échoue :
-  l'accueil repart sans sauvegarde et sans message. Risque de perte perçue comme une remise à zéro.
-  *Parade* : conserver la sauvegarde en échec, la signaler à l'utilisateur et proposer un export.
+- **Sauvegarde illisible ou invalide** — `CampaignIo.isValid` vérifie désormais aussi la taille du
+  roster (`CampaignRules.MAX_ROSTER`) et l'appartenance des identifiants d'archétype au catalogue.
+  En cas de lecture impossible ou de sauvegarde rejetée, le ViewModel retombe sur une campagne neuve
+  et affiche un message (`storageError`) sur l'accueil et la campagne ; la sauvegarde en échec reste
+  intacte jusqu'à la prochaine écriture. Limite : pas encore d'export/import de la sauvegarde.
 - **`allowBackup="false"`** — choix délibéré pour éviter la restauration d'une sauvegarde incohérente
   avec la version installée ; conséquence : ni sauvegarde cloud, ni transfert d'appareil, progression
   perdue à la désinstallation. *Parade* : prévoir un export/import local de la campagne.
-- **Écriture asynchrone** — `prefs.edit().apply()`, `hasSave` passe à vrai même si l'écriture échoue en
-  cas de stockage saturé. Cas marginal, à surveiller si la sauvegarde grossit.
+- **Écriture synchronisée** — les sauvegardes passent par `LocalStore.write` (`SharedPreferences`
+  `commit()` transactionnel) : un échec d'écriture (stockage saturé) est détecté, signalé par
+  `storageError`, et `hasSave` n'est pas modifié ; l'état en mémoire reste jouable.
 
 ### 9.3 Moteur, règles et performance
 

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import io.github.superjojo79.initiative.engine.campaign.CampaignState
 import io.github.superjojo79.initiative.ui.AppViewModel
 import io.github.superjojo79.initiative.ui.components.InfoPill
+import io.github.superjojo79.initiative.ui.components.MessageBanner
 import io.github.superjojo79.initiative.ui.components.PrimaryButton
 import io.github.superjojo79.initiative.ui.components.SecondaryButton
 import io.github.superjojo79.initiative.ui.components.SelectableTile
@@ -78,6 +79,14 @@ fun HomeScreen(vm: AppViewModel) {
             color = Palette.TextSecondary,
             textAlign = TextAlign.Center,
         )
+        vm.storageError?.let { message ->
+            Spacer(Modifier.height(12.dp))
+            MessageBanner(
+                text = message,
+                onDismiss = vm::dismissStorageError,
+                color = Palette.Danger,
+            )
+        }
         Spacer(Modifier.height(28.dp))
 
         if (!vm.hasSave && !vm.tutorialDone) {

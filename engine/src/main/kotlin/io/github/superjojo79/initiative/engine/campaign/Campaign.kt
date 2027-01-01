@@ -367,11 +367,12 @@ object CampaignIo {
         if (state.version != VERSION) return false
         if (state.missionIndex < 0 || state.missionIndex > Catalogue.jeu.missions.size) return false
         if (state.credits < 0 || state.alloys < 0 || state.cores < 0) return false
-        if (state.roster.isEmpty()) return false
+        if (state.roster.isEmpty() || state.roster.size > CampaignRules.MAX_ROSTER) return false
         val rosterIds = state.roster.map { it.id }
         if (rosterIds.toSet().size != rosterIds.size) return false
         if (rosterIds.any { it < 0 || it >= state.nextUnitId }) return false
-        if (state.roster.any { it.xp < 0 || it.archetypeId.isBlank() }) return false
+        val archetypes = Catalogue.jeu.archetypes
+        if (state.roster.any { it.xp < 0 || it.archetypeId !in archetypes }) return false
         if (state.roster.any { unit -> unit.equip.values.any { it !in 1..CampaignRules.EQUIP_TIERS } }) return false
         if (state.squad.isEmpty() || state.squad.size > CampaignRules.MAX_SQUAD) return false
         if (state.squad.toSet().size != state.squad.size) return false
