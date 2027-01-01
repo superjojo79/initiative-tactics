@@ -243,6 +243,12 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
 - **R8 et réduction de ressources désactivés** (`isMinifyEnabled = false`) — APK d'environ 14 Mo, sans
   obfuscation. Acceptable pour une préversion ; *parade* : activer R8 avec les règles de conservation
   `kotlinx.serialization` avant une vraie release.
+- **Graphe de dépendances Gradle invisible pour GitHub sans soumission** — GitHub ne détecte pas
+  nativement les dépendances Gradle : sans soumission, le SBOM, les alertes Dependabot et la revue des
+  dépendances ignorent `:app` et `:engine`. *Parade* : le workflow `dependency-submission` soumet le
+  graphe résolu à chaque poussée sur `main` (jeton limité à `contents: write` dans ce seul job, jamais
+  de code de PR ou de fork). L'évaluation du verrouillage des versions et de la vérification des
+  artefacts Gradle, différés pour préserver le flux Dependabot, est détaillée dans `SECURITY.md`.
 
 ### 9.2 Persistance et compatibilité des sauvegardes
 
