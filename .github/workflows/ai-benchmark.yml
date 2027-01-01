@@ -1,0 +1,50 @@
+name: Benchmark IA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: Comparaison reproductible des IA
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier l'intégrité du wrapper Gradle
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # Tâche dédiée : le benchmark reste hors de `:engine:test` et de la CI de PR.
+      - name: Exécuter le benchmark IA
+        run: >-
+          ./gradlew
+          :engine:aiBenchmark
+          --console=plain
+          --max-workers=2
+
+      - name: Publier le rapport du benchmark
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rapport-benchmark-ia
+          path: engine/build/reports/ai-benchmark.md
+          retention-days: 14
+          if-no-files-found: ignore

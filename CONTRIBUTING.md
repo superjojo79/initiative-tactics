@@ -19,6 +19,17 @@ Merci de l'intérêt porté au projet. Quelques repères avant de proposer une m
   entrées.
 - L'interface n'applique jamais une action directement : elle passe par `BattleSession`.
 
+## Releases
+
+- La publication est réservée aux mainteneurs : un tag `vX.Y.Z` est créé sur un commit intégré à
+  `main`, avec `versionName` et `versionCode` incrémentés dans `app/build.gradle.kts`. Le workflow
+  `.github/workflows/release.yml` vérifie ces conditions avant de construire l'APK, puis de publier
+  une release préliminaire.
+- Ne pas remplacer les fichiers d'une release déjà publiée, ne pas contourner les contrôles et ne pas
+  créer de tag ni de release sans accord du mainteneur.
+- Politique d'immuabilité, de signature (clé de debug éphémère, clé stable à venir) et protocole de
+  test de mise à niveau : [docs/RELEASE.md](docs/RELEASE.md).
+
 ## Pull requests
 
 - Une branche par sujet, commit lisible, description du changement et de ses tests.
