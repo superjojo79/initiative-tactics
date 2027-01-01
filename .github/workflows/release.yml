@@ -97,8 +97,14 @@ jobs:
             "1. Télécharger initiative-$VERSION.apk sur un appareil Android 8.0 ou plus récent." \
             "2. Autoriser l'installation depuis cette source si demandé, puis installer." \
             "3. Vérifier l'empreinte : sha256sum initiative-$VERSION.apk")"
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            gh release upload "v$VERSION" dist/* --clobber
+          tag="v$VERSION"
+          if draft="$(gh release view "$tag" --json isDraft --jq '.isDraft')"; then
+            if [ "$draft" != "true" ]; then
+              echo "La release $tag est déjà publiée ; aucun fichier ne sera remplacé."
+              exit 0
+            fi
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --draft=false --prerelease
           else
-            gh release create "v$VERSION" dist/* --title "INITIATIVE — Front Stellaire v$VERSION" --notes "$notes" --prerelease
+            gh release create "$tag" dist/* --verify-tag --title "INITIATIVE - Front Stellaire v$VERSION" --notes "$notes" --prerelease
           fi

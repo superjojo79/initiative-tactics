@@ -8,13 +8,14 @@ sécurité.
 ## Signaler une vulnérabilité
 
 Merci de **ne pas** ouvrir d'issue publique pour une vulnérabilité. Le signalement privé GitHub
-(*Private vulnerability reporting*) est activé sur le dépôt : utilisez le bouton **Report a
-vulnerability** de l'onglet [Security](../../security/advisories/new) pour ouvrir un avis privé.
+(*Private vulnerability reporting*) est activé sur le dépôt : utilisez
+[Report a vulnerability](https://github.com/superjojo79/initiative-tactics/security/advisories/new)
+pour ouvrir un avis privé.
 
 Décrivez si possible : le problème, les étapes de reproduction, la version concernée et l'impact
 estimé. Une réponse est visée sous 7 jours ouvrés ; une correction et une divulgation coordonnée
 suivent dès que possible. Les avis publiés apparaissent dans les
-[avis de sécurité](../../security/advisories) du dépôt.
+[avis de sécurité](https://github.com/superjojo79/initiative-tactics/security/advisories) du dépôt.
 
 ## Périmètre
 
@@ -23,19 +24,20 @@ suivent dès que possible. Les avis publiés apparaissent dans les
 
 L'APK publié dans les releases GitHub est signé avec la clé de debug Android : il est destiné aux tests
 et ne doit pas être considéré comme une distribution de production. Les données du jeu (sauvegarde de
-campagne) restent locales à l'appareil ; l'application ne demande aucune permission et n'effectue aucun
-appel réseau.
+campagne) restent locales à l'appareil ; l'application ne demande aucune permission à l'utilisateur
+et n'effectue aucun appel réseau.
 
 ## Mesures de sécurité du dépôt
 
 - **Protection de la branche `main`** (règles GitHub) : toute modification passe par une pull request,
   les contrôles CI (`Moteur, tests, lint et APK de debug`, `Analyse (java-kotlin)`, `Analyse
-  (actions)`) doivent être verts, aucune alerte CodeQL de sévérité haute ou critique ni d'erreur ne
+  (actions)`, `Revue des dépendances`) doivent être verts sur une branche à jour avec `main`. Aucune
+  alerte CodeQL de sévérité haute ou critique ni d'erreur ne
   doit être ouverte, et les réécritures d'historique (force push) comme les suppressions de branche
   sont bloquées.
-- **Tags de version `v*` protégés** : création libre, mais modification et suppression interdites, ce
-  qui garantit l'immuabilité des releases publiées.
-- **Environnement `release`** : le workflow de release ne peut être déployé que depuis un tag `v*`.
+- **Tags de version `v*` protégés** : les comptes autorisés peuvent les créer ; la modification et la
+  suppression sont bloquées.
+- **Environnement `release`** : seuls les tags `v*` peuvent y déployer, sans contournement administrateur.
 - **Analyse du code** : CodeQL (`security-extended`) sur `java-kotlin` et `actions` à chaque poussée,
   pull request et chaque semaine ; OpenSSF Scorecard hebdomadaire publié dans l'onglet Sécurité.
 - **Dépendances** : alertes Dependabot, mises à jour de sécurité automatiques, revue des dépendances
@@ -43,10 +45,13 @@ appel réseau.
 - **Secrets** : *secret scanning* avec *push protection* pour bloquer tout secret détecté avant
   réception.
 - **Chaîne d'outils** : actions GitHub restreintes aux actions GitHub et à une liste explicite
-  (`gradle/actions/*`, `ossf/scorecard-action`), épinglage par SHA complet obligatoire, jeton
+  (`gradle/actions/setup-gradle`, `gradle/actions/wrapper-validation`, `ossf/scorecard-action`),
+  épinglage par SHA complet obligatoire, jeton
   `GITHUB_TOKEN` en lecture seule par défaut, wrapper Gradle vérifié à chaque build.
 - **Intégrité des releases** : empreinte SHA-256 jointe à chaque release et attestation de provenance
-  vérifiable générée par GitHub Actions.
+  vérifiable générée par GitHub Actions pour les nouvelles publications. L'immuabilité protège les
+  fichiers associés aux nouvelles releases une fois publiées. Les préversions `v0.1.0` et `v0.2.0`
+  ont été publiées avant l'activation de l'immuabilité et de l'attestation.
 
 ## Vérifier une release
 
