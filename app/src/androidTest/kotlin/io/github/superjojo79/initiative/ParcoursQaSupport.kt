@@ -36,6 +36,8 @@ internal const val TAG_BOUTON_PANNEAU: String = "open_accessible_panel"
 internal const val PREFS_CAMPAGNE: String = "initiative_campaign"
 internal const val CLE_CAMPAGNE: String = "campaign_json_v1"
 internal const val CLE_TUTORIEL_TERMINE: String = "tutorial_done"
+internal const val CLE_CHECKPOINT: String = "battle_checkpoint_v1"
+internal const val CLE_DERNIERE_TENTATIVE_RECOMPENSEE: String = "last_rewarded_attempt"
 
 /** Délai maximal d'attente d'une transition d'interface sur émulateur (ms). */
 internal const val DELAI_ATTENTE_MS: Long = 30_000

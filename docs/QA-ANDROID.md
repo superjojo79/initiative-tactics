@@ -2,9 +2,10 @@
 
 Ce document décrit le socle `app/src/androidTest/**` introduit pour l'issue #15 (« QA Android :
 automatiser le parcours de fumée instrumenté »), enrichi avec les sémantiques d'accessibilité de
-#12, les commandes pour l'exécuter localement sur un émulateur dédié, les résultats obtenus et les
-procédures d'intégration restantes (#13 reprise après mort du processus, #4/#19 mise à jour d'APK
-entre deux versions du même canal).
+#12 et la reprise de bataille / rétention des sauvegardes de #13, les commandes pour l'exécuter
+localement sur un émulateur dédié, les résultats obtenus et les procédures restantes (#4/#19 mise
+à jour d'APK entre deux versions du même canal, conditionnée à la clé de signature stable décrite
+dans `docs/RELEASE.md`).
 
 Le parcours de fumée utilise **JUnit4** et `androidx.compose.ui:ui-test-junit4` (via la Compose BOM
 `2026.12.00`, qui aligne `ui-test-junit4` sur `1.13.1`). Les tests unitaires de l'application
@@ -21,7 +22,8 @@ ces versions dans `gradle/libs.versions.toml`.
 | `app/src/androidTest/kotlin/io/github/superjojo79/initiative/ParcoursFumeeTest.kt` | 4 scénarios de fumée sur l'activité réelle (`MainActivity` + `AppViewModel`), via le panneau accessible et un test tactile de non-régression |
 | `app/src/androidTest/kotlin/io/github/superjojo79/initiative/AccessibiliteParcoursTest.kt` | Scénario d'accessibilité de bout en bout (#12) : panneau accessible, résumé de carte, fenêtre de réaction taguée |
 | `app/src/androidTest/kotlin/io/github/superjojo79/initiative/PetitEcranGrandTexteTest.kt` | Essai petite taille d'écran / grand texte (320 × 480 dp, `fontScale = 2`), étendu à la bataille |
-| `app/src/androidTest/kotlin/io/github/superjojo79/initiative/ParcoursQaSupport.kt` | Utilitaires partagés : attentes texte/tag/état, géométrie de la carte, appui sur un hexagone |
+| `app/src/androidTest/kotlin/io/github/superjojo79/initiative/RepriseEtRetentionTest.kt` | 4 scénarios de reprise de bataille (#13), de garde contre une double récompense au redémarrage et de rétention d'une sauvegarde campagne v1 |
+| `app/src/androidTest/kotlin/io/github/superjojo79/initiative/ParcoursQaSupport.kt` | Utilitaires partagés : attentes texte/tag/état, géométrie de la carte, appui sur un hexagone, clés `battle_checkpoint_v1` et `last_rewarded_attempt` |
 | `app/src/androidTest/kotlin/io/github/superjojo79/initiative/accessibility/AccessibilitySemanticsTest.kt` | Tests de sémantique Compose de #12 (préexistant, non supprimé ; attente du tour joueur en escarmouche stabilisée pour décliner une éventuelle fenêtre de réaction) |
 | `docs/QA-ANDROID.md` | Ce document |
 
@@ -121,6 +123,66 @@ Fichier préexistant du chantier #12 (package
   l'IA ouvre une fenêtre de réaction joueur, le test la décline (`reaction_decline`) au lieu
   d'attendre indéfiniment un état qui ne peut pas survenir tant que la décision est en attente.
 
+### `RepriseEtRetentionTest` (#13 et rétention) — 4 tests
+
+Les tests ferment l'activité (`ActivityScenario.close()`) puis relancent `MainActivity` sur les
+mêmes `SharedPreferences` : le `ViewModel` est recréé et l'état est relu depuis
+`battle_checkpoint_v1`, ce qui simule une mort du processus dans le processus d'instrumentation.
+Aucun abandon n'est utilisé pour fermer la bataille (l'abandon supprime volontairement le
+checkpoint).
+
+1. **`campagne_deplacement_puis_relance_propose_la_reprise_et_restitue_l_etat`**
+   - Installation neuve → `Campagne` → première mission `Avant-poste silencieux` →
+     `Lancer la mission` : la campagne est persistée et le checkpoint initial est écrit.
+   - Action réelle via le panneau accessible : `open_accessible_panel`, sélection de la première
+     unité joueur par identifiant (`accessible_unit_<id>`), vérification `selected`, choix de la
+     destination déterministe (`accessible_destination_<q>_<r>`, ordre `q`/`r`), déplacement
+     vérifié et panneau refermé.
+   - Attente de la confirmation d'écriture du checkpoint (les écritures utilisent `commit()`),
+     capture de l'état `BattleState` attendu, puis fermeture de l'activité.
+   - Relance : l'accueil affiche la carte `Bataille en cours`, la mission, le détail
+     `Manche N` (ou `Manche N — réaction attendue`), `Reprendre la bataille` et
+     `Abandonner la bataille` ; `pendingResume` correspond à la manche et à l'état capturés.
+   - `Reprendre la bataille` : l'état restitué est exactement égal à l'état sauvegardé (manche,
+     côté actif, unité active, unités), la bannière `Bataille reprise : manche N.` apparaît, la
+     campagne JSON est inchangée et le checkpoint toujours présent.
+2. **`campagne_fenetre_de_reaction_puis_relance_restaure_les_options`**
+   - Lancement de la même mission ; pour atteindre une fenêtre de réaction du joueur de façon
+     déterministe, le test applique des fins d'activation via l'API publique du ViewModel
+     (`performPlayerAction(Action.EndActivation(...))`, même principe que `BattleResumeTest`) en
+     laissant l'IA réelle jouer de façon asynchrone, jusqu'à `pending.side == PLAYER` (au plus 24
+     itérations).
+   - Vérifie que `reactionOptions` n'est pas vide, attend l'écriture du checkpoint par la
+     dernière salve IA, ferme l'activité puis relance.
+   - L'accueil affiche `Manche N — réaction attendue` et `pendingResume.awaitingReaction == true`.
+   - Après `Reprendre la bataille` : égalité exacte de `BattleState` et de `reactionOptions`,
+     bannière de reprise, fenêtre `reaction_window` avec `Fenêtre de réaction`, toutes les
+     options `reaction_option_<index>` et `reaction_decline` (`Ne rien faire`, activée) ; le clic
+     sur `reaction_decline` referme la fenêtre et rend la main (`pending == null`, IA terminée).
+3. **`checkpoint_deja_recompense_ecarte_sans_seconde_recompense_au_redemarrage`**
+   - Prépare une campagne neuve encodée, `tutorial_done = true`, un checkpoint
+     `BattleCheckpoint` valide (`attemptId = "tentative-qa-deja-recompensee"`, mission
+     `m01_avant_poste`) et `last_rewarded_attempt` portant le même identifiant : situation d'un
+     ancien checkpoint resté sur disque après une récompense déjà appliquée.
+   - Au lancement : bannière d'avertissement
+     `Récompense déjà appliquée pour cette bataille : la reprise n'est plus proposée.`, aucune
+     carte `Bataille en cours`, aucun bouton `Reprendre la bataille`, aucun `storageError`,
+     `Continuer la campagne` toujours proposé.
+   - La campagne JSON est inchangée octet pour octet, `tutorial_done` reste vrai, le checkpoint
+     est retiré, `last_rewarded_attempt` est conservé.
+   - Seconde relance : aucune reprise, aucun avertissement, aucune erreur, campagne inchangée.
+4. **`campagne_v1_et_tutoriel_termine_conserves_au_lancement_sans_erreur`**
+   - Écrit une campagne au format `campaign_json_v1` (`CampaignRules.newCampaign().copy(credits =
+     321, alloys = 42, cores = 7)`) et `tutorial_done = true`, sans checkpoint, comme une
+     installation antérieure (#7).
+   - Au lancement : `Continuer la campagne`, `Crédits 321`, `Mission suivante : …`,
+     `Rejouer le tutoriel`, absence de `Bataille en cours` et de `Tutoriel interactif`, aucun
+     `storageError`, `resumeNotice` ni `pendingResume`.
+   - La chaîne JSON de campagne est conservée octet pour octet, `tutorial_done` reste vrai et
+     aucun checkpoint n'est créé.
+   - Seconde relance : `vm.campaign` décodée est égale à la campagne initiale, le drapeau
+     tutoriel est conservé et le stockage reste inchangé.
+
 ### `PetitEcranGrandTexteTest` — 1 test
 
 - **`accueil_escarmouche_et_tutoriel_accessibles_en_petit_ecran_et_grand_texte`** : l'application
@@ -172,6 +234,13 @@ Fichier préexistant du chantier #12 (package
   `battle_map`, recalcule la géométrie avec `HexLayout.fit(...)`, applique pan/zoom du ViewModel,
   filtre les cases hors cadre ou sous les boutons de zoom, puis injecte un appui réel. Aucun
   comportement de jeu n'est modifié.
+- **Reprise et rétention (#13).** Le checkpoint `battle_checkpoint_v1` est un JSON versionné
+  (`BattleCheckpoint` : `attemptId`, `missionId`, difficulté, escouade, journal d'actions) écrit
+  après chaque action joueur et chaque salve IA ; les écritures passent par `SharedPreferences`
+  en `commit()` synchrone. Les tests de reprise attendent explicitement que la chaîne du
+  checkpoint change après l'action ou la salve IA (l'indicateur `aiThinking` est abaissé avant
+  l'écriture du checkpoint), puis ferment l'activité et en relancent une nouvelle sur les mêmes
+  préférences. La campagne reste `campaign_json_v1` et `tutorial_done` reste un booléen.
 - **Attentes.** Aucune attente de durée arbitraire : `waitUntil` (délai maximal 30 s) et
   `waitForIdle` implicite de Compose sont utilisés pour attendre les transitions d'interface ou
   d'état. Les attentes par tag (`attendreTag`, `attendreAbsenceTag`) complètent les attentes par
@@ -219,6 +288,7 @@ cmd /c "set ANDROID_SERIAL=emulator-5570&& gradlew.bat :app:connectedDebugAndroi
 cmd /c "set ANDROID_SERIAL=emulator-5570&& gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.superjojo79.initiative.AccessibiliteParcoursTest --console=plain --max-workers=2 2>&1"
 cmd /c "set ANDROID_SERIAL=emulator-5570&& gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.superjojo79.initiative.PetitEcranGrandTexteTest --console=plain --max-workers=2 2>&1"
 cmd /c "set ANDROID_SERIAL=emulator-5570&& gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.superjojo79.initiative.accessibility.AccessibilitySemanticsTest --console=plain --max-workers=2 2>&1"
+cmd /c "set ANDROID_SERIAL=emulator-5570&& gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.superjojo79.initiative.RepriseEtRetentionTest --console=plain --max-workers=2 2>&1"
 
 # Vérifications de non-régression (sans émulateur)
 cmd /c "gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain --max-workers=2 2>&1"
@@ -229,33 +299,50 @@ résultat XML dans `app/build/outputs/androidTest-results/connected/debug/TEST-i
 
 ## Résultats des exécutions locales
 
-Deuxième campagne locale du **1er janvier 2027** (heure locale Europe/Brussels ; horodatage UTC
-dans les rapports XML : `2027-01-01T02:08:08` pour le passage complet final après intégration de
-#12).
+Troisième campagne locale du **1er janvier 2027** (heure locale Europe/Brussels ; horodatage UTC
+dans le rapport XML : `2027-01-01T02:15:07` pour le passage complet final après intégration de
+#12, #19 et #13, commit de base `033782f`).
 
 - **Environnement** : AVD `initiative-qa`, API 36 (`android-36`, image `google_apis`, `x86_64`,
   profil `pixel_7`), Android 16, port `emulator-5570`, accélération WHPX active.
 - **Outils** : AGP 9.5.3, Gradle 9.9.4, Kotlin 2.4.21, Compose BOM 2026.12.00
   (`ui-test-junit4` 1.13.1), `androidx.test.ext:junit` 1.3.0, `androidx.test:runner` 1.7.0,
   `androidx.test:core` 1.7.0.
-- **Compilation** : `:app:assembleDebugAndroidTest` → `BUILD SUCCESSFUL`.
+- **Compilation** : `:app:assembleDebugAndroidTest` → `BUILD SUCCESSFUL` (avertissements de
+  dépréciation `createEmptyComposeRule`/`createComposeRule` uniquement, aucune erreur).
 - **Exécution des tests instrumentés (réellement exécutés sur l'émulateur)** : passage complet
-  `:app:connectedDebugAndroidTest` → **11 tests réussis, 0 échec, 0 erreur, 0 ignoré**
-  (`BUILD SUCCESSFUL in 1m 9s`).
-  - `ParcoursFumeeTest` (4 tests) : **4 réussis** (`tutoriel_parcours_complet…` 6,07 s,
-    `accueil_tutoriel…` 2,65 s, `carte_tagguee…` 3,37 s,
-    `escarmouche_deplacement_puis_campagne_inchangee` 5,85 s ; total 17,94 s).
-  - `AccessibiliteParcoursTest` (1 test) : **1 réussi** (9,22 s).
-  - `PetitEcranGrandTexteTest` (1 test) : **1 réussi** (4,19 s).
-  - `AccessibilitySemanticsTest` (5 tests) : **5 réussis** (total 16,68 s).
+  `:app:connectedDebugAndroidTest` → **15 tests réussis, 0 échec, 0 erreur, 0 ignoré**
+  (`BUILD SUCCESSFUL in 2m 22s`), soit les 15 tests des cinq classes :
+  - `ParcoursFumeeTest` (4 tests) : **4 réussis** (`tutoriel_parcours_complet…` 10,52 s,
+    `accueil_tutoriel…` 5,38 s, `carte_tagguee…` 3,32 s,
+    `escarmouche_deplacement_puis_campagne_inchangee` 7,41 s ; total 26,62 s).
+  - `AccessibiliteParcoursTest` (1 test) : **1 réussi** (27,10 s).
+  - `PetitEcranGrandTexteTest` (1 test) : **1 réussi** (6,04 s).
+  - `RepriseEtRetentionTest` (4 tests) : **4 réussis**
+    (`campagne_fenetre_de_reaction_puis_relance_restaure_les_options` 10,87 s,
+    `checkpoint_deja_recompense_ecarte_sans_seconde_recompense_au_redemarrage` 8,72 s,
+    `campagne_deplacement_puis_relance_propose_la_reprise_et_restitue_l_etat` 10,65 s,
+    `campagne_v1_et_tutoriel_termine_conserves_au_lancement_sans_erreur` 6,40 s ; total 36,64 s).
+  - `AccessibilitySemanticsTest` (5 tests) : **5 réussis** (total 25,28 s).
+  - Remarque : la sortie Gradle a journalisé un `TimeoutException` ddmlib de lecture des
+    propriétés de `emulator-5558` (autre AVD, non utilisé et non modifié) pendant la tâche
+    `connectedDebugAndroidTest` ; l'exécution sur `emulator-5570` s'est terminée avec succès.
 - **Non-régression** : `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug` →
-  `BUILD SUCCESSFUL` (48 s). Les 83 tests unitaires JUnit Jupiter de `:app` passent
+  `BUILD SUCCESSFUL` (1 min 1 s). Les 91 tests unitaires JUnit Jupiter de `:app` passent
   (`AccessibleBattleTest` 7, `AppStateTest` 5, `AppStorageTest` 7, `BattleLogFormatterTest` 11,
-  `BattleLogicTest` 15, `HexLayoutTest` 9, `TutorialFlowTest` 19, `TutorialHighlightsTest` 10) ;
-  ils n'ont pas été modifiés par ce chantier.
-- **Première campagne** (avant fusion de #12, même jour, horodatage UTC
-  `2027-01-01T01:43:52`) : 4 tests instrumentés (3 `ParcoursFumeeTest`, 1
-  `PetitEcranGrandTexteTest`) réussis sur le même AVD ; 69 tests unitaires ; lint et APK verts.
+  `BattleLogicTest` 15, `BattleResumeTest` 8 issu de #13, `HexLayoutTest` 9,
+  `TutorialFlowTest` 19, `TutorialHighlightsTest` 10). Aucun test unitaire existant n'a été
+  modifié par ce chantier.
+
+### Campagnes précédentes (même jour, avant fusion de #13)
+
+- **Deuxième campagne** (après intégration de #12, horodatage UTC `2027-01-01T02:08:08`) :
+  11 tests instrumentés réussis (total 1 min 9 s) — `ParcoursFumeeTest` 4,
+  `AccessibiliteParcoursTest` 1, `PetitEcranGrandTexteTest` 1, `AccessibilitySemanticsTest` 5 ;
+  83 tests unitaires ; lint et APK verts.
+- **Première campagne** (avant fusion de #12, horodatage UTC `2027-01-01T01:43:52`) :
+  4 tests instrumentés (3 `ParcoursFumeeTest`, 1 `PetitEcranGrandTexteTest`) réussis sur le même
+  AVD ; 69 tests unitaires ; lint et APK verts.
 
 ## Ce qui relève de l'émulateur, de la lecture de code ou des tests unitaires
 
@@ -265,9 +352,13 @@ dans les rapports XML : `2027-01-01T02:08:08` pour le passage complet final apr�
 | Sémantique du panneau accessible, résumé de la carte, rôles/états sélectionnés, fenêtre de réaction taguée | Tests instrumentés sur émulateur (`AccessibilitySemanticsTest`, `AccessibiliteParcoursTest`, `ParcoursFumeeTest`) |
 | Appuis réels sur la carte hexagonale (chemin tactile de non-régression), réactions, déroulement du tour | Tests instrumentés sur émulateur |
 | Accessibilité au défilement en 320 × 480 dp et `fontScale = 2`, y compris l'entrée dans la bataille via le panneau accessible | Test instrumenté sur émulateur (`PetitEcranGrandTexteTest`) |
+| Écriture et relecture du checkpoint `battle_checkpoint_v1`, carte d'accueil `Bataille en cours`, reprise exacte de l'état et des options de réaction après fermeture/relance de l'activité | Tests instrumentés sur émulateur (`RepriseEtRetentionTest`) |
+| Refus explicite d'une reprise déjà récompensée (`last_rewarded_attempt`) et conservation de la campagne v1 + `tutorial_done` au lancement | Tests instrumentés sur émulateur (`RepriseEtRetentionTest`) |
+| Idempotence complète de la récompense (double clôture de bataille, commit atomique campagne + suppression checkpoint + `last_rewarded_attempt`), encodage/décodage et limites d'un checkpoint illisible ou d'une version inconnue | Tests unitaires JUnit Jupiter (`BattleResumeTest` de #13 dans `:app:testDebugUnitTest`, `BattleCheckpointIoTest` dans `:engine:test`) et lecture du code (`AppViewModel`, `BattleCheckpointIo`) |
 | Règles de bataille, tutoriel, encodage campagne, formatage du journal | Tests unitaires JUnit Jupiter existants (`:app:testDebugUnitTest`, `:engine:test`) |
 | Choix de la géométrie `HexLayout.fit` et lecture de `mapPanX/mapZoom`, tirage aléatoire de la graine d'escarmouche, absence de saisie de graine | Lecture du code source (`HexMap.kt`, `HexLayout.kt`, `SkirmishScreen.kt`, `AppViewModel.kt`) |
-| Qualité visuelle, contraste, TalkBack réel avec service d'accessibilité activé, mort de processus, mise à jour d'APK | Non couverts ici (voir Limites et procédures futures) |
+| Mort réelle du processus par l'hôte (`adb shell am force-stop`) et mise à jour d'APK par `adb install -r` entre deux versions du même canal | Non exécutés ici : procédures documentées ci-dessous (relance d'activité pour #13 ; clé de signature stable requise pour #4/#19) |
+| Qualité visuelle, contraste, TalkBack réel avec service d'accessibilité activé | Non couverts ici (voir Limites) |
 
 ## Limites connues
 
@@ -292,6 +383,23 @@ dans les rapports XML : `2027-01-01T02:08:08` pour le passage complet final apr�
 - **Sémantique Compose ≠ TalkBack réel** : les tests vérifient rôles, états, textes et libellés
   d'action dans l'arbre sémantique Compose, sans activer le service TalkBack ni écouter la synthèse
   vocale sur appareil physique.
+- **Mort réelle du processus non simulée par l'instrumentation** : tuer le processus de
+  l'application depuis un test tuerait aussi le processus d'instrumentation. Les tests
+  `RepriseEtRetentionTest` ferment proprement l'activité puis en relancent une nouvelle sur les
+  mêmes `SharedPreferences`, ce qui recrée le `ViewModel` et relit le checkpoint, mais ne reproduit
+  pas une terminaison brutale du système (processus tué par l'OS, perte de tâches en arrière-plan).
+  La procédure hôte `am force-stop` en deux passes est décrite ci-dessous mais n'est pas
+  automatisée dans un test unique.
+- **Idempotence de récompense couverte en partie seulement sur émulateur** : le test instrumenté
+  vérifie qu'un checkpoint resté sur disque après une récompense déjà appliquée est écarté au
+  redémarrage sans retoucher la campagne ni accorder une seconde récompense. La clôture complète
+  d'une mission via l'interface (combat long, aléas de l'IA), le double appel à `finishBattle`, les
+  checkpoints illisibles ou de version inconnue et le commit atomique sont couverts par les tests
+  unitaires `BattleResumeTest` (8 tests, #13) et `BattleCheckpointIoTest` (moteur).
+- **Rétention v1 ≠ mise à jour d'APK** : le test de compatibilité v1 relance l'application sur des
+  préférences existantes sans réinstallation d'APK ; il vérifie l'absence d'erreur et la
+  conservation des données, mais pas le remplacement d'un binaire par un autre (`adb install -r`),
+  qui reste conditionné à la clé de signature stable (voir #4/#19).
 - **Pas de tests visuels** : aucune capture ni comparaison d'image ; les défauts purement visuels
   (contraste, troncatures) ne sont pas détectés.
 - **CI actuelle inchangée** : le job « Moteur, tests, lint et APK de debug » n'exécute pas les
@@ -321,25 +429,39 @@ dans les rapports XML : `2027-01-01T02:08:08` pour le passage complet final apr�
 5. Reste hors périmètre : validation avec TalkBack réel sur appareil, et éventuelle correction de
    la cohabitation coach / panneau inférieur en très petit écran avec grand texte.
 
-### #13 — Reprise de bataille après mort du processus (non fusionné)
+### #13 — Reprise de bataille après mort du processus (intégré)
 
-#13 est en cours chez `persist_dev`. La procédure restera à compléter lors de la dernière passe :
+#13 est fusionné sur `main` (commit `033782f`) et intégré dans ce chantier :
 
-1. Attendre que #13 définisse le point de sauvegarde et le format de reprise.
-2. Scénario en deux temps (l'instrumentation s'exécutant dans le processus de l'application, tuer
-   le processus depuis un test unique n'est pas fiable) :
-   - **Étape 1 (test instrumenté)** : démarrer une campagne ou une escarmouche, jouer un coup
-     (sélection, déplacement, éventuellement réaction), attendre l'écriture de la sauvegarde, puis
-     terminer le test en laissant l'état persisté.
-   - **Étape 2 (orchestration hôte, script ou tâche Gradle)** : `adb -s emulator-5570 shell am
-     force-stop io.github.superjojo79.initiative` pour simuler la mort du processus, puis lancer
-     un second test instrumenté (ou une seconde classe) qui démarre `MainActivity`, vérifie la
-     proposition de reprise et contrôle que la manche, les unités, les PV/PA et la campagne
-     correspondent à l'état sauvegardé.
-3. Alternative : exposer dans #4 un canal de test ou des préférences dédiées permettant de
-   déclencher la sauvegarde à un point déterministe, sans modifier le comportement de jeu.
-4. Vérifier aussi le cas « sauvegarde corrompue » (#7) : l'application doit rester démarrable et
-   ne pas écraser la campagne.
+1. Format et persistance : `BattleCheckpoint` (clé `battle_checkpoint_v1`, JSON versionné avec
+   `attemptId`, `missionId`, difficulté, escouade et journal d'actions) est écrit après chaque
+   action joueur et chaque salve IA. Au démarrage, `HomeScreen` affiche une carte « Bataille en
+   cours » (mission, manche, réaction attendue ou terminée) avec « Reprendre la bataille » et
+   « Abandonner la bataille » ; les cas illisibles, version inconnue, action refusée ou tentative
+   déjà récompensée produisent un message `resumeNotice`. La récompense reste idempotente
+   (`last_rewarded_attempt`, campagne et suppression du checkpoint dans un même commit) et la
+   campagne conserve `campaign_json_v1` et `tutorial_done`.
+2. Scénarios instrumentés (`RepriseEtRetentionTest`) : reprise après un déplacement réel via le
+   panneau accessible ; reprise sur une fenêtre de réaction avec options restituées et déclin
+   fonctionnel ; garde contre une seconde récompense sur checkpoint déjà récompensé ; rétention
+   d'une campagne v1 et de `tutorial_done` au lancement. Le détail figure dans l'inventaire
+   ci-dessus.
+3. Cas « sauvegarde corrompue » / version inconnue / action refusée : couverts côté ViewModel et
+   moteur par les tests unitaires de #13 (`BattleResumeTest`, `BattleCheckpointIoTest`) et par le
+   message `resumeNotice` relu dans l'interface ; non rejoués un par un sur émulateur.
+4. Mort réelle du processus : l'instrumentation s'exécutant dans le processus de l'application, un
+   test unique ne peut pas tuer ce processus sans se tuer lui-même. Les tests ferment et relancent
+   l'activité (le `ViewModel` est recréé et le checkpoint relu depuis les préférences). Procédure
+   hôte complémentaire, non automatisée aujourd'hui (les tests actuels nettoient les préférences
+   en `@Before`/`@After` et ne sont pas conçus pour être scindés en deux passes) :
+   - **Passe 1** : un test dédié laisse une campagne et un checkpoint persistés sans les effacer.
+   - **Hôte** : `adb -s emulator-5570 shell am force-stop io.github.superjojo79.initiative`.
+   - **Passe 2** : un second test lancé séparément démarre `MainActivity`, vérifie la carte
+     « Bataille en cours » puis la reprise et l'état restauré.
+   Cette variante pourra s'appuyer sur un canal de test ou des préférences dédiées (#4) si elle
+   doit être automatisée en CI.
+5. L'abandon volontaire (`Abandonner la bataille` ou `abandonBattle()`) supprime le checkpoint à
+   dessein : il ne doit pas être utilisé pour simuler une mort de processus.
 
 ### #4 / #19 — Mise à jour d'APK entre deux versions du même canal (procédure)
 
@@ -347,8 +469,11 @@ dans les rapports XML : `2027-01-01T02:08:08` pour le passage complet final apr�
 isolé (job `build` en lecture seule, job `publish` sans checkout avec `GH_REPO` ajouté) et
 `docs/RELEASE.md` décrit le protocole de test de mise à niveau entre deux APK du même canal. La
 clé de signature stable n'est pas encore générée : le test `adb install -r` entre deux APK du même
-canal reste donc **conditionné à la création de cette clé** (décision mainteneur). Une fois la clé
-disponible :
+canal reste donc **conditionné à la création de cette clé** (décision mainteneur). En attendant,
+la compatibilité des données existantes est couverte sur émulateur par
+`RepriseEtRetentionTest.campagne_v1_et_tutoriel_termine_conserves_au_lancement_sans_erreur`
+(campagne `campaign_json_v1` et `tutorial_done` conservés sans erreur au lancement), sans
+réinstallation d'APK. Une fois la clé disponible :
 
 1. Suivre `docs/RELEASE.md` pour produire deux APK de debug/test installables l'un sur l'autre
    (même signature, même `applicationId`, version croissante) via le canal de test isolé.
