@@ -261,7 +261,7 @@ des listes de coups légaux fournies par `Rules`.
   déplacements à l'étape « attaque ». « Passer le tutoriel » referme le coach sans toucher à la
   partie. Le tutoriel n'écrit ni récompense ni progression de campagne ; sa réalisation est mémorisée
   dans les préférences de l'application (`tutorial_done`).
-- Langues : français (défaut) et anglais ; bascule dans les options.
+- Langue : français uniquement.
 
 ## 9. Risques techniques
 
@@ -406,9 +406,9 @@ ou le plan à prévoir ; ils servent de liste de vigilance pour les évolutions 
   Kotlin pur plutôt que Godot) : ergonomie du tap sur hexagone, zoom et glissement à surveiller sur
   petits écrans et en portrait. *Parade* : QA sur plusieurs tailles d'écran, `contentDescription` déjà
   présents sur la carte et les boutons de zoom.
-- **Langue unique** — l'interface est en français uniquement (textes dans le code Compose et `Labels`),
-  sans écran Options ni ressources localisées, alors que le §8 décrit un basculement français/anglais
-  comme cible. *Parade* : extraire les textes en ressources `strings.xml` avant toute diffusion
-  internationale, puis couvrir l'anglais.
+- **Langue unique** — l'interface est en français uniquement, par choix : aucune traduction n'est
+  prévue à ce stade. Les textes restent dans le code Compose et `Labels`.
+- **Écran Options absent** — le §8 annonce une entrée « Options » au menu principal, qui n'existe pas
+  encore dans l'application.
 - **Accessibilité** — contrastes de la palette sombre et tailles de texte non audités avec TalkBack et
   la mise à l'échelle système. *Parade* : audit d'accessibilité avant publication élargie.
